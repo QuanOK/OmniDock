@@ -3,7 +3,11 @@
 ## Giai đoạn hiện tại: Giai đoạn 0 (spike) ĐANG CHẠY từ 2026-11-27.
 - Spec chung `docs/S0-SPEC.md`; skill `de-bai-gemini`, `an-toan-tien-trinh`; agent `win32-engineer` (opus/high).
 - S0-A WebSpike: ĐẠT sau vòng sửa 1 (nhánh `bot/lap-trinh` 0e2ad5e; 164 test, selftest udf/profile qua).
-- S0-B NativeSpike: soát ĐẠT; đang vòng sửa 1 + REGWATCH + smoke Telegram (nhánh `bot/win32-engineer`).
+- S0-B NativeSpike: ĐẠT sau vòng sửa 1 (111 test, selftest 50/50, smoke Zalo ×2 + Telegram ×2 song song).
+- 2026-11-28: gộp `bot/lap-trinh` + `bot/win32-engineer` vào master; build/test/selftest lại trên master: xanh.
+- Đang chờ: người dùng chạy `docs/CHECKLIST-S0.md` (S0-E). Sau đó: SPIKE §4, PROVIDERS.md, LIMITATIONS.md.
+- Cần hỏi người dùng: Zalo thật đang chạy lúc 21:18 (57/57 sau smoke vòng 0) nhưng không chạy lúc vòng 1;
+  không có sự kiện crash, không cập nhật, máy không khởi động lại.
 - S0-C checklist: xong → `docs/CHECKLIST-S0.md` (Orchestrator chỉnh theo UI thật).
 - Telegram portable 7.4.7 tải từ telegram.org (td.telegram.org, SHA-256 4E3B268E…2230), Authenticode Telegram FZ-LLC hợp lệ,
   ở `%LOCALAPPDATA%\OmniDock-Spike\engines\telegram\`.
