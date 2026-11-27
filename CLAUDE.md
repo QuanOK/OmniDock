@@ -28,7 +28,10 @@ tài khoản đang chọn, mỗi tài khoản cô lập dữ liệu hoàn toàn.
 - Stack dự kiến: .NET 10 WPF + Win32 interop + WebView2 (như MultiDepLao); Inno Setup + portable.
 
 ## Lệnh build/test
-(chưa có mã; cập nhật khi có solution)
+Spike GĐ0 (`spike/`, dữ liệu ở `%LOCALAPPDATA%\OmniDock-Spike`, spec `docs/S0-SPEC.md`):
+- `dotnet build spike\WebSpike.sln` / `dotnet test spike\WebSpike.sln`; `WebSpike.exe --selftest --mode udf|profile` (mã 0 = đạt)
+- `dotnet build spike\NativeSpike.sln` / `dotnet test spike\NativeSpike.sln`; `NativeSpike.exe --selftest` (chỉ app giả)
+- `NativeSpike.exe --smoke zalopc-1,tgdesk-1` chạy app thật: theo skill `an-toan-tien-trinh` + chụp/khôi phục registry (dưới)
 
 ## Bẫy môi trường
 - Shell của Claude Code trong IDE có `ELECTRON_RUN_AS_NODE=1`, `VSCODE_*`, `NODE_*`, `CHROME_CRASHPAD_PIPE_NAME`.
@@ -36,6 +39,9 @@ tài khoản đang chọn, mỗi tài khoản cô lập dữ liệu hoàn toàn.
   khỏi môi trường con, nếu không app thoát ngay.
 - .NET SDK 10.0.404 có trong PATH (`C:\Program Files\dotnet\dotnet.exe`). Inno Setup: `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`.
 - Telegram Desktop thật cài trùng thư mục dữ liệu; updater thay exe tại chỗ → Native Telegram phải dùng bản sao exe riêng.
+- Zalo nocap và Telegram portable TỰ GHI ĐÈ protocol HKCU `Software\Classes\{zalo,tg,tonsite}\shell\open\command` mỗi lần
+  chạy. Trước lượt chạy native: `reg export` các khóa đó; sau: `reg import` + so khớp (cần người dùng cho phép; GĐ0 đã cho).
+- Agent mới trong `.claude/agents/` chỉ nạp khi mở phiên mới; `isolation: worktree` lỗi trên repo này (xem ORCHESTRATION).
 
 ## Điều phối
 Chi tiết `docs/ORCHESTRATION.md`; nhật ký giao việc `docs/DELEGATION-LOG.md`. Bot Gemini đọc đề bài ở
