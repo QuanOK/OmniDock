@@ -15,7 +15,12 @@ public partial class MainWindow : Window
     private readonly WebHostManager _host;
     private readonly DispatcherTimer _ramTimer;
 
-    public MainWindow(SpikeRoot root, IsolationMode mode, IReadOnlyList<WebAccountInfo> accounts, SafeLog log)
+    public MainWindow(
+        SpikeRoot root,
+        IsolationMode mode,
+        IReadOnlyList<WebAccountInfo> accounts,
+        SafeLog log,
+        IReadOnlyList<string>? extraAuthHosts = null)
     {
         InitializeComponent();
         _root = root;
@@ -25,7 +30,7 @@ public partial class MainWindow : Window
         Title = $"OmniDock WebSpike — chế độ {mode.ToCliName()}";
         ModeText.Text = $"Chế độ: {mode.ToCliName().ToUpperInvariant()}";
 
-        _host = new WebHostManager(_root, _mode, _log, WebHostPanel, accounts);
+        _host = new WebHostManager(_root, _mode, _log, WebHostPanel, accounts, extraInternalDomains: extraAuthHosts);
         _host.SessionUpdated += OnSessionUpdated;
 
         AccountList.ItemsSource = _host.Sessions;
@@ -72,8 +77,10 @@ public partial class MainWindow : Window
         }
 
         SelectedAccountText.Text = $"{s.Id} [{s.StateLabel}]";
-        BtnStart.IsEnabled = s.State is AccountRunState.Stopped or AccountRunState.Failed;
-        BtnStop.IsEnabled = s.State is AccountRunState.Running or AccountRunState.Suspended or AccountRunState.Starting or AccountRunState.Failed;
+        // N8: khóa cả nút Bật và Tắt khi tài khoản đang ở trạng thái chuyển tiếp Starting/Stopping.
+        bool isTransitioning = s.State is AccountRunState.Starting or AccountRunState.Stopping;
+        BtnStart.IsEnabled = !isTransitioning && s.State is AccountRunState.Stopped or AccountRunState.Failed;
+        BtnStop.IsEnabled = !isTransitioning && s.State is AccountRunState.Running or AccountRunState.Suspended or AccountRunState.Failed;
         BtnSuspend.IsEnabled = s.State == AccountRunState.Running;
         BtnResume.IsEnabled = s.State == AccountRunState.Suspended;
         BtnLowMem.IsEnabled = s.State == AccountRunState.Running;
@@ -112,7 +119,7 @@ public partial class MainWindow : Window
     {
         Directory.CreateDirectory(_root.LogsDir);
         try { Process.Start(new ProcessStartInfo(_root.LogsDir) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception ex) { _log.LogError("app", "open_logs", ex.GetType().Name, ex.HResult); }
+        catch (Exception ex) { _log.LogError(LogScope.App, ErrorAction.OpenLogs, LogValue.FromException(ex), ex.HResult); }
     }
 
     private void OnAutoLowMemChanged(object sender, RoutedEventArgs e) =>

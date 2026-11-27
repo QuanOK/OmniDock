@@ -12,24 +12,22 @@ using WebSpike.Core;
 
 namespace WebSpike;
 
-public enum IsolationMode { Udf, Profile }
-
-public static class IsolationModeExtensions
-{
-    public static string ToCliName(this IsolationMode mode) =>
-        mode == IsolationMode.Profile ? "profile" : "udf";
-}
-
 public enum AccountRunState
 {
     Stopped,
     Starting,
     Running,
     Suspended,
+    Stopping,
     Failed,
 }
 
-public sealed record DownloadCompletedInfo(string AccountId, string FullPath, long Bytes, bool InAccountDir, string State);
+public sealed record DownloadCompletedInfo(
+    string AccountId,
+    string FullPath,
+    long Bytes,
+    bool InAccountDir,
+    DownloadFinalState State);
 
 /// <summary>Trạng thái hiển thị và phiên WebView2 của một tài khoản trên UI thread.</summary>
 public sealed class WebAccountSession : INotifyPropertyChanged
@@ -46,9 +44,11 @@ public sealed class WebAccountSession : INotifyPropertyChanged
     public WebAccountSession(WebAccountInfo account)
     {
         Account = account;
+        AccountId = AccountId.Parse(account.Id);
     }
 
     public WebAccountInfo Account { get; }
+    public AccountId AccountId { get; }
     public string Id => Account.Id;
     public string Platform => Account.Platform;
 
@@ -58,6 +58,7 @@ public sealed class WebAccountSession : INotifyPropertyChanged
     internal string? LastFaviconUri { get; set; }
     internal FaviconUnreadDetector FaviconDetector { get; } = new();
     internal bool Closed { get; set; }
+    internal long Generation { get; set; }
     internal List<PopupWindow> Popups { get; } = new();
 
     public AccountRunState State
@@ -78,6 +79,7 @@ public sealed class WebAccountSession : INotifyPropertyChanged
         AccountRunState.Starting => "Đang bật...",
         AccountRunState.Running => "Đang chạy",
         AccountRunState.Suspended => "Ngủ",
+        AccountRunState.Stopping => "Đang tắt...",
         AccountRunState.Failed => string.IsNullOrEmpty(_failReason) ? "Lỗi" : $"Lỗi ({_failReason})",
         _ => "Tắt",
     };
@@ -203,6 +205,7 @@ public sealed class WebHostManager : IDisposable
     private readonly bool _isSelftest;
     private readonly IReadOnlyList<string>? _extraInternalDomains;
     private readonly Action<WebAccountSession, CoreWebView2>? _beforeNavigateHook;
+    private readonly DownloadPathTracker _downloadTracker = new();
 
     private readonly Dictionary<string, WebAccountSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private Task<CoreWebView2Environment>? _sharedEnvTask;
@@ -250,13 +253,33 @@ public sealed class WebHostManager : IDisposable
         get => _autoLowMemoryWhenHidden;
         set
         {
+            if (_autoLowMemoryWhenHidden == value) return;
             _autoLowMemoryWhenHidden = value;
+            if (!value)
+            {
+                // Khi bỏ tick "Tự giảm RAM khi ẩn", trả các TK đang ở mức Low về Normal để tránh lệch đo RAM.
+                foreach (var s in Sessions)
+                {
+                    if (s.State == AccountRunState.Running && s.LowMemory && s.View?.CoreWebView2 != null)
+                        SetLowMemory(s.Id, false);
+                }
+            }
             ApplyVisibilityAndAutoLowMemory();
         }
     }
 
     public WebAccountSession? GetSession(string accountId) =>
         _sessions.TryGetValue(accountId, out var s) ? s : null;
+
+    private IReadOnlyList<string>? GetExtraDomainsFor(WebAccountSession s)
+    {
+        var hasGlobal = _extraInternalDomains is { Count: > 0 };
+        var hasAccount = s.Account.ExtraAuthHosts is { Count: > 0 };
+        if (!hasGlobal && !hasAccount) return null;
+        if (hasGlobal && !hasAccount) return _extraInternalDomains;
+        if (!hasGlobal && hasAccount) return s.Account.ExtraAuthHosts;
+        return _extraInternalDomains!.Concat(s.Account.ExtraAuthHosts!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
     private Task<CoreWebView2Environment> GetOrCreateSharedEnvAsync() =>
         _sharedEnvTask ??= CreateEnvironmentAsync(_root.WebSharedDir);
@@ -306,14 +329,15 @@ public sealed class WebHostManager : IDisposable
             Resume(accountId);
             return;
         }
-        if (s.State is AccountRunState.Starting or AccountRunState.Running) return;
+        if (s.State is AccountRunState.Starting or AccountRunState.Running or AccountRunState.Stopping) return;
 
-        // Dọn view cũ nếu trước đó từng Failed.
+        // Dọn view cũ (nếu trước đó từng Failed) và tăng thế hệ để vô hiệu hóa mọi StartAsync cũ.
         DisposeSessionView(s);
+        long gen = ++s.Generation;
         s.Closed = false;
         s.FailReason = null;
         s.State = AccountRunState.Starting;
-        _log.LogAccountState(s.Id, "starting");
+        _log.LogAccountState(s.AccountId, AccountLogState.Starting);
 
         var view = new WebView2
         {
@@ -324,6 +348,8 @@ public sealed class WebHostManager : IDisposable
         s.View = view;
         _hostContainer.Children.Add(view);
         SessionUpdated?.Invoke(s);
+
+        bool IsStale() => _disposed || s.Closed || s.Generation != gen || !ReferenceEquals(s.View, view);
 
         try
         {
@@ -337,6 +363,12 @@ public sealed class WebHostManager : IDisposable
                     if (ReferenceEquals(_sharedEnvTask, task)) _sharedEnvTask = null;
                     throw;
                 }
+                if (IsStale())
+                {
+                    CleanupOrphanView(view);
+                    return;
+                }
+
                 s.OwnEnvironment = env;
                 var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
                 ctrlOpts.ProfileName = s.Id;
@@ -346,13 +378,19 @@ public sealed class WebHostManager : IDisposable
             {
                 var udfDir = _root.WebUdfDir(s.Id);
                 env = await CreateEnvironmentAsync(udfDir);
+                if (IsStale())
+                {
+                    CleanupOrphanView(view);
+                    return;
+                }
+
                 s.OwnEnvironment = env;
                 await view.EnsureCoreWebView2Async(env);
             }
 
-            if (s.Closed || _disposed || view.CoreWebView2 == null)
+            if (IsStale() || view.CoreWebView2 == null)
             {
-                DisposeSessionView(s);
+                CleanupOrphanView(view);
                 return;
             }
 
@@ -362,7 +400,7 @@ public sealed class WebHostManager : IDisposable
             if (_mode == IsolationMode.Profile)
             {
                 try { core.Profile.DefaultDownloadFolderPath = downloadDir; }
-                catch (Exception ex) { _log.LogError(s.Id, "set_default_dl", ex.GetType().Name, ex.HResult); }
+                catch (Exception ex) { _log.LogError(s.AccountId, ErrorAction.SetDefaultDl, LogValue.FromException(ex), ex.HResult); }
             }
 
             HookCoreEvents(s, core, env, isPopup: false);
@@ -370,15 +408,20 @@ public sealed class WebHostManager : IDisposable
 
             core.Navigate(s.Account.Url);
             s.State = AccountRunState.Running;
-            _log.LogAccountState(s.Id, "running", _mode.ToCliName());
+            _log.LogAccountState(s.AccountId, AccountLogState.Running, _mode);
             ApplyVisibilityAndAutoLowMemory();
             SessionUpdated?.Invoke(s);
         }
         catch (Exception ex)
         {
-            if (s.Closed) return;
-            _log.LogError(s.Id, "init", ex.GetType().Name, ex.HResult);
-            s.FailReason = ex.GetType().Name;
+            if (IsStale())
+            {
+                CleanupOrphanView(view);
+                return;
+            }
+            var safeType = LogValue.FromException(ex);
+            _log.LogError(s.AccountId, ErrorAction.Init, safeType, ex.HResult);
+            s.FailReason = safeType.Value;
             s.State = AccountRunState.Failed;
             SessionUpdated?.Invoke(s);
         }
@@ -387,6 +430,11 @@ public sealed class WebHostManager : IDisposable
     public void Stop(string accountId)
     {
         if (!_sessions.TryGetValue(accountId, out var s)) return;
+        if (s.State is AccountRunState.Stopped or AccountRunState.Stopping) return;
+
+        s.State = AccountRunState.Stopping;
+        SessionUpdated?.Invoke(s);
+
         DisposeSessionView(s);
         s.State = AccountRunState.Stopped;
         s.FailReason = null;
@@ -394,23 +442,29 @@ public sealed class WebHostManager : IDisposable
         s.RamMb = 0;
         s.LastTitleBadge = null;
         s.LastFaviconUri = null;
-        _log.LogAccountState(s.Id, "stopped");
+        _log.LogAccountState(s.AccountId, AccountLogState.Stopped);
         SessionUpdated?.Invoke(s);
     }
 
     public async Task<bool> SuspendAsync(string accountId)
     {
         if (!_sessions.TryGetValue(accountId, out var s)) return false;
-        var core = s.View?.CoreWebView2;
-        if (s.View == null || core == null || s.State != AccountRunState.Running) return false;
+        var view = s.View;
+        var core = view?.CoreWebView2;
+        if (view == null || core == null || s.State != AccountRunState.Running) return false;
+        long gen = s.Generation;
 
         try
         {
             // Theo S0-SPEC §5: ẩn trước rồi mới gọi TrySuspendAsync().
-            s.View.Visibility = Visibility.Collapsed;
-            await s.View.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+            view.Visibility = Visibility.Collapsed;
+            await view.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+            if (_disposed || s.Closed || s.Generation != gen || !ReferenceEquals(s.View, view)) return false;
+
             bool ok = await core.TrySuspendAsync();
-            _log.LogSleep(s.Id, "suspend", ok);
+            if (_disposed || s.Closed || s.Generation != gen || !ReferenceEquals(s.View, view)) return false;
+
+            _log.LogSleep(s.AccountId, SleepAction.Suspend, ok);
             if (ok)
             {
                 s.State = AccountRunState.Suspended;
@@ -424,7 +478,8 @@ public sealed class WebHostManager : IDisposable
         }
         catch (Exception ex)
         {
-            _log.LogError(s.Id, "suspend", ex.GetType().Name, ex.HResult);
+            if (s.Generation != gen || s.Closed) return false;
+            _log.LogError(s.AccountId, ErrorAction.Suspend, LogValue.FromException(ex), ex.HResult);
             return false;
         }
     }
@@ -440,14 +495,14 @@ public sealed class WebHostManager : IDisposable
             // Theo S0-SPEC §5: Resume() → hiện.
             core.Resume();
             s.State = AccountRunState.Running;
-            _log.LogSleep(s.Id, "resume", true);
+            _log.LogSleep(s.AccountId, SleepAction.Resume, true);
             ApplyVisibilityAndAutoLowMemory();
             SessionUpdated?.Invoke(s);
             return true;
         }
         catch (Exception ex)
         {
-            _log.LogError(s.Id, "resume", ex.GetType().Name, ex.HResult);
+            _log.LogError(s.AccountId, ErrorAction.Resume, LogValue.FromException(ex), ex.HResult);
             return false;
         }
     }
@@ -464,12 +519,12 @@ public sealed class WebHostManager : IDisposable
                 ? CoreWebView2MemoryUsageTargetLevel.Low
                 : CoreWebView2MemoryUsageTargetLevel.Normal;
             s.LowMemory = low;
-            _log.LogLowMem(s.Id, low);
+            _log.LogLowMem(s.AccountId, low);
             SessionUpdated?.Invoke(s);
         }
         catch (Exception ex)
         {
-            _log.LogError(s.Id, "lowmem", ex.GetType().Name, ex.HResult);
+            _log.LogError(s.AccountId, ErrorAction.LowMem, LogValue.FromException(ex), ex.HResult);
         }
     }
 
@@ -477,20 +532,29 @@ public sealed class WebHostManager : IDisposable
     {
         if (!_sessions.TryGetValue(accountId, out var s)) return;
         try { s.View?.CoreWebView2?.Reload(); }
-        catch (Exception ex) { _log.LogError(s.Id, "reload", ex.GetType().Name, ex.HResult); }
+        catch (Exception ex) { _log.LogError(s.AccountId, ErrorAction.Reload, LogValue.FromException(ex), ex.HResult); }
     }
 
     public void OpenDownloadFolder(string accountId)
     {
-        var dir = _root.DownloadDir(accountId);
+        var accId = AccountId.Parse(accountId);
+        var dir = _root.DownloadDir(accId.Value);
         Directory.CreateDirectory(dir);
         try { Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception ex) { _log.LogError(accountId, "open_dl_dir", ex.GetType().Name, ex.HResult); }
+        catch (Exception ex) { _log.LogError(accId, ErrorAction.OpenDlDir, LogValue.FromException(ex), ex.HResult); }
     }
 
     private void HookCoreEvents(WebAccountSession s, CoreWebView2 core, CoreWebView2Environment env, bool isPopup)
     {
+        var accId = s.AccountId;
         string id = s.Id;
+        var extraDomains = GetExtraDomainsFor(s);
+
+        // V11: Trong selftest cục bộ, tắt SmartScreen kiểm danh tiếng để tránh gọi mạng nền khi tải blob.
+        if (_isSelftest)
+        {
+            try { core.Settings.IsReputationCheckingRequired = false; } catch { /* bỏ qua nếu runtime cũ */ }
+        }
 
         if (!isPopup)
         {
@@ -502,7 +566,7 @@ public sealed class WebHostManager : IDisposable
                 if (badge.DiffersFrom(s.LastTitleBadge))
                 {
                     s.LastTitleBadge = badge;
-                    _log.LogTitle(id, badge);
+                    _log.LogTitle(accId, badge);
                 }
                 SessionUpdated?.Invoke(s);
             };
@@ -513,7 +577,7 @@ public sealed class WebHostManager : IDisposable
                 var fav = core.FaviconUri;
                 bool changed = !string.Equals(fav, s.LastFaviconUri, StringComparison.Ordinal);
                 s.LastFaviconUri = fav;
-                var kind = FaviconUnreadDetector.KindOf(fav);
+                var kind = FaviconUnreadDetector.KindEnumOf(fav);
 
                 if (s.Platform.Equals("zalo", StringComparison.OrdinalIgnoreCase))
                 {
@@ -521,103 +585,166 @@ public sealed class WebHostManager : IDisposable
                     s.ZaloFaviconUnread = s.FaviconDetector.HasUnread;
                     s.ZaloFaviconCount = s.FaviconDetector.Count;
                     if (changed)
-                        _log.LogFavicon(id, kind, true, s.ZaloFaviconUnread, s.ZaloFaviconCount);
+                        _log.LogFavicon(accId, kind, true, s.ZaloFaviconUnread, s.ZaloFaviconCount);
                 }
                 else if (changed)
                 {
-                    _log.LogFavicon(id, kind, true);
+                    _log.LogFavicon(accId, kind, true);
                 }
-                SessionUpdated?.Invoke(s);
-            };
-
-            // 3. NotificationReceived: Handled=true, tăng đếm, NOTIFY n=<tổng>, ReportShown().
-            // TUYỆT ĐỐI KHÔNG đọc bất kỳ thuộc tính chuỗi/URI nào của e.Notification.
-            core.NotificationReceived += (_, e) =>
-            {
-                e.Handled = true;
-                s.NotifyCount++;
-                _log.LogNotify(id, s.NotifyCount);
-                try { e.Notification.ReportShown(); } catch { /* bỏ qua */ }
                 SessionUpdated?.Invoke(s);
             };
         }
 
-        // 4. PermissionRequested: Notifications, Microphone, Camera -> Allow; còn lại mặc định.
+        // 3. NotificationReceived (áp dụng cả cửa sổ chính lẫn cửa sổ con - V7):
+        // Handled=true, tăng đếm, NOTIFY n=<tổng>, ReportShown().
+        // TUYỆT ĐỐI KHÔNG đọc bất kỳ thuộc tính chuỗi/URI nào của e.Notification.
+        core.NotificationReceived += (_, e) =>
+        {
+            e.Handled = true;
+            s.NotifyCount++;
+            _log.LogNotify(accId, s.NotifyCount);
+            try { e.Notification.ReportShown(); } catch { /* bỏ qua */ }
+            SessionUpdated?.Invoke(s);
+        };
+
+        // 4. PermissionRequested: Notifications, Microphone, Camera -> Allow cho origin nền tảng/đăng nhập (V1); còn lại mặc định.
         core.PermissionRequested += (_, e) =>
         {
-            string decision;
-            if (e.PermissionKind is CoreWebView2PermissionKind.Notifications
-                or CoreWebView2PermissionKind.Microphone
-                or CoreWebView2PermissionKind.Camera)
+            PermissionDecision decision;
+            bool isAllowedOrigin = NewWindowPolicy.IsAllowedInternalUri(e.Uri, extraDomains);
+            if (isAllowedOrigin
+                && e.PermissionKind is CoreWebView2PermissionKind.Notifications
+                    or CoreWebView2PermissionKind.Microphone
+                    or CoreWebView2PermissionKind.Camera)
             {
                 e.State = CoreWebView2PermissionState.Allow;
-                decision = "allow";
+                decision = PermissionDecision.Allow;
             }
             else
             {
                 e.State = CoreWebView2PermissionState.Default;
-                decision = "default";
+                decision = PermissionDecision.Default;
             }
-            _log.LogPermission(id, e.PermissionKind.ToString(), decision, HostOnly.Extract(e.Uri));
+            _log.LogPermission(accId, LogValue.FromPermissionKind(e.PermissionKind.ToString()), decision, LogValue.FromHost(e.Uri));
         };
 
-        // 5. ScreenCaptureStarting -> cho phép, ghi SCREENCAP.
+        // 5. ScreenCaptureStarting -> cho phép cho origin nền tảng/đăng nhập (V1), ghi SCREENCAP.
         core.ScreenCaptureStarting += (_, e) =>
         {
-            e.Cancel = false;
+            var sourceUri = core.Source;
+            bool isAllowedOrigin = NewWindowPolicy.IsAllowedInternalUri(sourceUri, extraDomains);
             e.Handled = true;
-            _log.LogScreenCapture(id, "allow");
+            e.Cancel = !isAllowedOrigin;
+            _log.LogScreenCapture(
+                accId,
+                isAllowedOrigin ? PermissionDecision.Allow : PermissionDecision.Deny,
+                LogValue.FromHost(sourceUri));
         };
 
-        // 6. DownloadStarting -> ép lưu vào <root>\downloads\<acc>\<tên an toàn>; chỉ ghi ext + bytes + in_account_dir.
+        // 6. LaunchingExternalUriScheme (N2): luôn Cancel = true cho mọi WebView (kể cả cửa sổ con), không khởi chạy app desktop thật.
+        core.LaunchingExternalUriScheme += (_, e) =>
+        {
+            e.Cancel = true;
+            _log.LogExternalScheme(accId, LogValue.FromExternalScheme(e.Uri), blocked: true);
+        };
+
+        // 7. DownloadStarting -> ép lưu vào <root>\downloads\<acc>\<tên an toàn>; giữ chỗ chống ghi đè đồng thời (N4);
+        // khi hoàn tất tính in_account_dir từ op.ResultFilePath thực tế (N5).
         core.DownloadStarting += (_, e) =>
         {
             var downloadDir = _root.DownloadDir(id);
             Directory.CreateDirectory(downloadDir);
-            var safePath = DownloadPath.BuildSafePath(downloadDir, e.ResultFilePath);
+            var safePath = _downloadTracker.ReservePath(id, downloadDir, e.ResultFilePath);
             e.ResultFilePath = safePath;
             if (_isSelftest) e.Handled = true;
 
-            var ext = DownloadPath.SafeExtension(safePath);
-            _log.LogDownloadStart(id, ext);
+            _log.LogDownloadStart(accId, LogValue.FromExtension(safePath));
 
+            int released = 0;
             var op = e.DownloadOperation;
             op.StateChanged += (_, _) =>
             {
                 if (op.State is CoreWebView2DownloadState.Completed or CoreWebView2DownloadState.Interrupted)
                 {
+                    if (Interlocked.Exchange(ref released, 1) == 0)
+                        _downloadTracker.Release(id, safePath);
+
+                    // N5: kiểm tra in_account_dir và dung lượng theo op.ResultFilePath thực tế lúc hoàn tất.
+                    var actualPath = op.ResultFilePath;
+                    bool inDir = !string.IsNullOrWhiteSpace(actualPath) && SpikeRoot.IsUnder(actualPath, downloadDir);
                     long bytes = op.BytesReceived;
-                    if (op.State == CoreWebView2DownloadState.Completed && File.Exists(safePath))
+                    if (op.State == CoreWebView2DownloadState.Completed && inDir && File.Exists(actualPath))
                     {
-                        try { bytes = new FileInfo(safePath).Length; } catch { /* dùng BytesReceived */ }
+                        try { bytes = new FileInfo(actualPath).Length; } catch { /* dùng BytesReceived */ }
                     }
-                    bool inDir = SpikeRoot.IsUnder(safePath, downloadDir);
-                    var stateStr = op.State.ToString().ToLowerInvariant();
-                    _log.LogDownloadDone(id, bytes, inDir, stateStr);
-                    DownloadCompleted?.Invoke(new DownloadCompletedInfo(id, safePath, bytes, inDir, stateStr));
+                    var finalState = op.State == CoreWebView2DownloadState.Completed
+                        ? DownloadFinalState.Completed
+                        : DownloadFinalState.Interrupted;
+                    _log.LogDownloadDone(accId, bytes, inDir, finalState);
+                    DownloadCompleted?.Invoke(new DownloadCompletedInfo(id, actualPath ?? string.Empty, bytes, inDir, finalState));
                 }
             };
         };
 
-        // 7. NewWindowRequested -> host nền tảng/đăng nhập: cửa sổ WPF con dùng CÙNG env/profile; khác: trình duyệt mặc định.
+        // 8. Cửa sổ con: chặn điều hướng ra host ngoài danh sách -> hủy + mở trình duyệt mặc định (N3).
+        if (isPopup)
+        {
+            core.NavigationStarting += (_, e) =>
+            {
+                var navAct = NewWindowPolicy.ClassifyChildNavigation(e.Uri, extraDomains);
+                if (navAct == ChildNavigationAction.Allow) return;
+
+                e.Cancel = true;
+                var navHost = LogValue.FromHost(e.Uri);
+                if (navAct == ChildNavigationAction.CancelAndOpenExternal)
+                {
+                    _log.LogNewWindow(accId, navHost, NewWindowLogAction.ChildNavExternal);
+                    OpenExternalBrowser(accId, e.Uri);
+                }
+                else
+                {
+                    _log.LogNewWindow(accId, navHost, NewWindowLogAction.ChildNavBlocked);
+                }
+            };
+        }
+
+        // 9. NewWindowRequested -> host nền tảng/đăng nhập: cửa sổ WPF con cùng env/profile;
+        // about:blank/rỗng do người dùng bấm -> WebView ẩn chờ điều hướng http(s) đầu tiên (N3);
+        // host khác -> trình duyệt mặc định.
         core.NewWindowRequested += async (_, e) =>
         {
-            var action = NewWindowPolicy.Classify(e.Uri, e.IsUserInitiated, _extraInternalDomains);
-            var host = HostOnly.Extract(e.Uri);
-            _log.LogNewWindow(id, host, action.ToString().ToLowerInvariant());
+            var action = NewWindowPolicy.Classify(e.Uri, e.IsUserInitiated, extraDomains);
+            var host = LogValue.FromHost(e.Uri);
+            var logAction = action switch
+            {
+                NewWindowAction.ChildWindow => NewWindowLogAction.ChildWindow,
+                NewWindowAction.ExternalBrowser => NewWindowLogAction.ExternalBrowser,
+                NewWindowAction.DeferredPopup => NewWindowLogAction.DeferredPopup,
+                _ => NewWindowLogAction.Block,
+            };
+            _log.LogNewWindow(accId, host, logAction);
             e.Handled = true;
 
             if (action == NewWindowAction.ExternalBrowser)
             {
-                OpenExternalBrowser(id, e.Uri);
+                OpenExternalBrowser(accId, e.Uri);
                 return;
             }
             if (action == NewWindowAction.Block) return;
 
             var deferral = e.GetDeferral();
+            if (action == NewWindowAction.DeferredPopup)
+            {
+                try { await CatchDeferredPopupAsync(s, e, env, extraDomains); }
+                catch (Exception ex) { _log.LogError(accId, ErrorAction.PopupCatch, LogValue.FromException(ex), ex.HResult); }
+                finally { deferral.Complete(); }
+                return;
+            }
+
+            PopupWindow? popup = null;
             try
             {
-                var popup = new PopupWindow(id, host);
+                popup = new PopupWindow(id, host.Value);
                 s.Popups.Add(popup);
                 popup.Closed += (_, _) => s.Popups.Remove(popup);
                 popup.Show();
@@ -640,7 +767,9 @@ public sealed class WebHostManager : IDisposable
             }
             catch (Exception ex)
             {
-                _log.LogError(id, "newwin", ex.GetType().Name, ex.HResult);
+                // V8: đóng cửa sổ con bị lỗi để không để lại cửa sổ trống.
+                try { popup?.Close(); } catch { /* bỏ qua */ }
+                _log.LogError(accId, ErrorAction.NewWin, LogValue.FromException(ex), ex.HResult);
             }
             finally
             {
@@ -648,23 +777,24 @@ public sealed class WebHostManager : IDisposable
             }
         };
 
-        // 8. ProcessFailed
+        // 10. ProcessFailed
         if (!isPopup)
         {
             core.ProcessFailed += (_, e) =>
             {
                 var kind = e.ProcessFailedKind;
-                _log.LogProcessFailed(id, kind.ToString());
+                var safeKind = LogValue.FromProcessFailedKind(kind.ToString());
+                _log.LogProcessFailed(accId, safeKind);
                 if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
                 {
                     if (_mode == IsolationMode.Profile) _sharedEnvTask = null;
-                    s.FailReason = kind.ToString();
+                    s.FailReason = safeKind.Value;
                     s.State = AccountRunState.Failed;
                     SessionUpdated?.Invoke(s);
                 }
                 else if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited)
                 {
-                    s.FailReason = kind.ToString();
+                    s.FailReason = safeKind.Value;
                     s.State = AccountRunState.Failed;
                     SessionUpdated?.Invoke(s);
                 }
@@ -672,13 +802,131 @@ public sealed class WebHostManager : IDisposable
         }
     }
 
-    private void OpenExternalBrowser(string accId, string? rawUri)
+    /// <summary>
+    /// N3 (theo mẫu MultiDepLao WebAccountHost.CatchPopupAsync):
+    /// Popup trống (about:blank / URI rỗng) -> cửa sổ ẩn cùng env/profile; lần điều hướng http(s) đầu tiên quyết định:
+    /// host thuộc danh sách -> hiện cửa sổ con (giữ nguyên window.opener); ngoài danh sách -> hủy + mở trình duyệt mặc định;
+    /// tự hủy sau 15 giây nếu không có điều hướng http(s).
+    /// </summary>
+    private async Task CatchDeferredPopupAsync(
+        WebAccountSession s,
+        CoreWebView2NewWindowRequestedEventArgs e,
+        CoreWebView2Environment env,
+        IReadOnlyList<string>? extraDomains)
+    {
+        var accId = s.AccountId;
+        var id = s.Id;
+        PopupWindow? popup = null;
+        DispatcherTimer? timeoutTimer = null;
+        bool decided = false;
+
+        void CloseIfUndecided(bool isTimeout)
+        {
+            if (decided) return;
+            decided = true;
+            timeoutTimer?.Stop();
+            if (isTimeout)
+                _log.LogNewWindow(accId, LogValue.FromHost("about:blank"), NewWindowLogAction.PopupTimeout);
+            try { popup?.Close(); } catch { /* bỏ qua */ }
+        }
+
+        try
+        {
+            popup = new PopupWindow(id, "about", hiddenCatcher: true);
+            s.Popups.Add(popup);
+            popup.Closed += (_, _) =>
+            {
+                decided = true;
+                timeoutTimer?.Stop();
+                s.Popups.Remove(popup);
+            };
+            popup.Show();
+
+            if (_mode == IsolationMode.Profile)
+            {
+                var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
+                ctrlOpts.ProfileName = id;
+                await popup.WebView.EnsureCoreWebView2Async(env, ctrlOpts);
+            }
+            else
+            {
+                await popup.WebView.EnsureCoreWebView2Async(env);
+            }
+
+            var popupCore = popup.WebView.CoreWebView2;
+
+            // Luôn chặn external scheme ngay cả trong pha chờ (N2).
+            popupCore.LaunchingExternalUriScheme += (_, extArgs) =>
+            {
+                extArgs.Cancel = true;
+                _log.LogExternalScheme(accId, LogValue.FromExternalScheme(extArgs.Uri), blocked: true);
+            };
+
+            popupCore.WindowCloseRequested += (_, _) =>
+            {
+                decided = true;
+                timeoutTimer?.Stop();
+                try { popup.Close(); } catch { /* bỏ qua */ }
+            };
+
+            popupCore.NavigationStarting += (_, navArgs) =>
+            {
+                if (decided) return;
+                if (!Uri.TryCreate(navArgs.Uri, UriKind.Absolute, out var u))
+                {
+                    navArgs.Cancel = true;
+                    return;
+                }
+                if (u.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)
+                {
+                    navArgs.Cancel = true;
+                    _log.LogNewWindow(accId, LogValue.FromHost(navArgs.Uri), NewWindowLogAction.Block);
+                    return;
+                }
+
+                // Lần điều hướng http(s) đầu tiên quyết định số phận popup.
+                decided = true;
+                timeoutTimer?.Stop();
+                var navHost = LogValue.FromHost(navArgs.Uri);
+
+                if (NewWindowPolicy.IsHostAllowed(u.Host, extraDomains))
+                {
+                    _log.LogNewWindow(accId, navHost, NewWindowLogAction.ChildWindow);
+                    HookCoreEvents(s, popupCore, env, isPopup: true);
+                    popup.PromoteToVisible(id, navHost.Value);
+                }
+                else
+                {
+                    navArgs.Cancel = true;
+                    _log.LogNewWindow(accId, navHost, NewWindowLogAction.ExternalBrowser);
+                    OpenExternalBrowser(accId, navArgs.Uri);
+                    try { popup.Close(); } catch { /* bỏ qua */ }
+                }
+            };
+
+            timeoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            timeoutTimer.Tick += (_, _) => CloseIfUndecided(isTimeout: true);
+            timeoutTimer.Start();
+
+            e.NewWindow = popupCore;
+        }
+        catch
+        {
+            CloseIfUndecided(isTimeout: false);
+            throw;
+        }
+    }
+
+    private void OpenExternalBrowser(AccountId accId, string? rawUri)
     {
         if (!Uri.TryCreate(rawUri, UriKind.Absolute, out var u)
             || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps))
             return;
         try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception ex) { _log.LogError(accId, "open_ext", ex.GetType().Name, ex.HResult); }
+        catch (Exception ex) { _log.LogError(accId, ErrorAction.OpenExt, LogValue.FromException(ex), ex.HResult); }
     }
 
     /// <summary>
@@ -721,11 +969,11 @@ public sealed class WebHostManager : IDisposable
                 totalProcs += sample.ProcessCount;
                 totalPriv += sample.PrivateBytes;
                 totalWs += sample.WorkingSetBytes;
-                _log.LogMemory(s.Id, "udf", sample.ProcessCount, sample.PrivateMb, sample.WorkingSetMb);
+                _log.LogMemory(s.AccountId, IsolationMode.Udf, sample.ProcessCount, sample.PrivateMb, sample.WorkingSetMb);
             }
 
             var totalSample = new MemorySample(totalProcs, totalPriv, totalWs);
-            _log.LogMemory("total", "udf", totalSample.ProcessCount, totalSample.PrivateMb, totalSample.WorkingSetMb, $"accounts:{measured.Count}");
+            _log.LogMemory(LogScope.Total, IsolationMode.Udf, totalSample.ProcessCount, totalSample.PrivateMb, totalSample.WorkingSetMb, MemoryLogNote.Accounts, measured.Count);
             return totalSample.WorkingSetMb;
         }
         else
@@ -747,7 +995,7 @@ public sealed class WebHostManager : IDisposable
             if (sharedBrowserPid == 0) return 0;
 
             var totalSample = await Task.Run(() => ProcessMemory.MeasureTree(sharedBrowserPid));
-            _log.LogMemory("shared-total", "profile", totalSample.ProcessCount, totalSample.PrivateMb, totalSample.WorkingSetMb, $"accounts:{live.Count}");
+            _log.LogMemory(LogScope.SharedTotal, IsolationMode.Profile, totalSample.ProcessCount, totalSample.PrivateMb, totalSample.WorkingSetMb, MemoryLogNote.Accounts, live.Count);
 
             // Cố gắng phân bổ theo từng TK bằng GetProcessExtendedInfosAsync.
             var ownPriv = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -784,7 +1032,7 @@ public sealed class WebHostManager : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    _log.LogError("shared-total", "ext_proc_info", ex.GetType().Name, ex.HResult);
+                    _log.LogError(LogScope.SharedTotal, ErrorAction.ExtProcInfo, LogValue.FromException(ex), ex.HResult);
                 }
             }
 
@@ -797,17 +1045,26 @@ public sealed class WebHostManager : IDisposable
                 var pMb = splitPriv.GetValueOrDefault(s.Id) / (1024.0 * 1024.0);
                 var wMb = splitWs.GetValueOrDefault(s.Id) / (1024.0 * 1024.0);
                 s.RamMb = wMb;
-                var note = ownWs.ContainsKey(s.Id) ? "own_plus_shared" : "shared_even";
-                _log.LogMemory(s.Id, "profile", 0, pMb, wMb, note);
+                var note = ownWs.ContainsKey(s.Id) ? MemoryLogNote.OwnPlusShared : MemoryLogNote.SharedEven;
+                _log.LogMemory(s.AccountId, IsolationMode.Profile, 0, pMb, wMb, note);
             }
 
             return totalSample.WorkingSetMb;
         }
     }
 
+    private void CleanupOrphanView(WebView2 view)
+    {
+        try { _hostContainer.Children.Remove(view); } catch { /* bỏ qua */ }
+        try { view.Dispose(); } catch { /* bỏ qua */ }
+    }
+
     private void DisposeSessionView(WebAccountSession s)
     {
+        s.Generation++;
         s.Closed = true;
+        _downloadTracker.ReleaseAll(s.Id);
+
         foreach (var p in s.Popups.ToList())
         {
             try { p.Close(); } catch { /* bỏ qua */ }
@@ -817,8 +1074,7 @@ public sealed class WebHostManager : IDisposable
         var v = s.View;
         s.View = null;
         if (v == null) return;
-        try { _hostContainer.Children.Remove(v); } catch { /* bỏ qua */ }
-        try { v.Dispose(); } catch { /* bỏ qua */ }
+        CleanupOrphanView(v);
     }
 
     public void Dispose()

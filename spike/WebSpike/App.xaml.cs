@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using WebSpike.Core;
 
@@ -38,13 +37,19 @@ public partial class App : Application
 
         if (isSelftest)
         {
-            // Selftest LUÔN dùng thư mục tạm: nếu OMNIDOCK_SPIKE_ROOT chưa đặt thì tự tạo gốc tạm mới.
-            var envRoot = Environment.GetEnvironmentVariable(SpikeRoot.EnvVarName);
-            var tempRoot = !string.IsNullOrWhiteSpace(envRoot)
-                ? envRoot
-                : Path.Combine(Path.GetTempPath(), $"OmniDock-WebSpike-Selftest-{mode.ToCliName()}-{Guid.NewGuid():N}");
+            // N7: Selftest LUÔN tạo thư mục con mới selftest-<guid> (dưới OMNIDOCK_SPIKE_ROOT nếu có đặt, hoặc dưới %TEMP%).
+            SpikeRoot spikeRoot;
+            try
+            {
+                var envRoot = Environment.GetEnvironmentVariable(SpikeRoot.EnvVarName);
+                spikeRoot = SpikeRoot.CreateUniqueSelftestRoot(envRoot);
+            }
+            catch
+            {
+                Shutdown(1);
+                return;
+            }
 
-            var spikeRoot = new SpikeRoot(tempRoot);
             var runner = new SelftestRunner(spikeRoot, mode);
             _ = runner.RunAndShutdownAsync();
             return;
@@ -52,14 +57,14 @@ public partial class App : Application
 
         var root = new SpikeRoot();
         var log = new SafeLog(root);
-        log.LogApp("start", mode.ToCliName());
+        log.LogApp(AppLogAction.Start, mode);
 
-        var accounts = AccountCatalog.LoadOrCreate(root);
-        var window = new MainWindow(root, mode, accounts, log);
+        var config = AccountCatalog.LoadConfigOrCreate(root);
+        var window = new MainWindow(root, mode, config.Accounts, log, config.ExtraAuthHosts);
         MainWindow = window;
         window.Closed += (_, _) =>
         {
-            log.LogApp("exit", mode.ToCliName());
+            log.LogApp(AppLogAction.Exit, mode);
             Shutdown(0);
         };
         window.Show();

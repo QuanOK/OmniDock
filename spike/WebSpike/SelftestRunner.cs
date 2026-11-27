@@ -11,16 +11,17 @@ namespace WebSpike;
 
 /// <summary>
 /// Tự kiểm thử (--selftest [--mode udf|profile]) theo S0-SPEC §5:
-/// - Không mạng, dùng gốc tạm (OMNIDOCK_SPIKE_ROOT hoặc %TEMP%\OmniDock-WebSpike-Selftest-*).
+/// - Không mạng, LUÔN dùng gốc mới selftest-&lt;guid&gt; (dưới OMNIDOCK_SPIKE_ROOT nếu có đặt, hoặc dưới %TEMP%).
 /// - 2 TK giả (test-1, test-2) mở trang cục bộ qua SetVirtualHostNameToFolderMapping (https://selftest.local).
-/// - Kiểm: title count=3, NOTIFY n=1, tải file vào downloads\test-1, cô lập localStorage giữa test-1 và test-2,
-///   và log KHÔNG chứa chuỗi bí mật SECRET-7f3a.
-/// - Tự thoát sau ≤ 60 s; ghi tóm tắt vào &lt;gốc tạm&gt;\logs\selftest.txt; mã thoát 0 = đạt.
+/// - Kiểm: title count=3, NOTIFY n=1, tải 2 file vào downloads\test-1 (gồm cả report.SECRET7f3a không có đuôi thật -> ext=other),
+///   cô lập localStorage giữa test-1 và test-2, và log/CSV ghi sau mốc bắt đầu KHÔNG chứa chuỗi bí mật SECRET-7f3a / 7f3a.
+/// - Tự thoát sau ≤ 60 s; ghi tóm tắt (kèm đường dẫn gốc thực tế) vào &lt;gốc tạm&gt;\logs\selftest.txt; mã thoát 0 = đạt.
 /// Chú ý: CHỈ luồng selftest được gọi ExecuteScriptAsync trên trang test cục bộ của chính nó.
 /// </summary>
 public sealed class SelftestRunner
 {
     public const string SecretToken = "SECRET-7f3a";
+    public const string SecretCompact = "SECRET7f3a";
     private const string VirtualHost = "selftest.local";
     private const string TestUrl = "https://selftest.local/index.html";
     private const string IsoKey = "od_selftest_iso_key";
@@ -35,6 +36,18 @@ public sealed class SelftestRunner
         _root = root;
         _mode = mode;
         _log = new SafeLog(root);
+    }
+
+    /// <summary>Từ chối chạy nếu thư mục gốc selftest đã chứa log hoặc dữ liệu UDF/shared cũ (N7).</summary>
+    public static void ValidateFreshRoot(SpikeRoot root)
+    {
+        if (File.Exists(root.WebLogFile)
+            || File.Exists(root.WebMemCsvFile)
+            || Directory.Exists(root.WebUdfRoot)
+            || Directory.Exists(root.WebSharedDir))
+        {
+            throw new IOException("Thư mục gốc selftest không sạch (đã có log hoặc UDF cũ).");
+        }
     }
 
     public async Task RunAndShutdownAsync()
@@ -62,7 +75,13 @@ public sealed class SelftestRunner
 
         try
         {
-            _log.LogApp("selftest_start", _mode.ToCliName());
+            ValidateFreshRoot(_root);
+
+            // Ghi mốc offset trước khi ghi log lần chạy này (N7: chỉ xét log mới ghi).
+            long logStartOffset = File.Exists(_root.WebLogFile) ? new FileInfo(_root.WebLogFile).Length : 0;
+            long csvStartOffset = File.Exists(_root.WebMemCsvFile) ? new FileInfo(_root.WebMemCsvFile).Length : 0;
+
+            _log.LogApp(AppLogAction.SelftestStart, _mode);
 
             // 1. Tạo trang HTML test cục bộ (không cần mạng).
             var siteDir = Path.Combine(_root.Root, "selftest-site");
@@ -93,6 +112,7 @@ public sealed class SelftestRunner
             var navDone1 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var navDone2 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var downloadDone1 = new TaskCompletionSource<DownloadCompletedInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var downloadDone2 = new TaskCompletionSource<DownloadCompletedInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             host = new WebHostManager(
                 _root,
@@ -118,8 +138,9 @@ public sealed class SelftestRunner
 
             host.DownloadCompleted += info =>
             {
-                if (info.AccountId == "test-1" && info.State == "completed")
-                    downloadDone1.TrySetResult(info);
+                if (info.State != DownloadFinalState.Completed) return;
+                if (info.AccountId == "test-1") downloadDone1.TrySetResult(info);
+                if (info.AccountId == "test-2") downloadDone2.TrySetResult(info);
             };
 
             // 2. Khởi chạy test-1 và chờ tải trang xong.
@@ -132,21 +153,21 @@ public sealed class SelftestRunner
             var nav1Ok = await WaitWithTimeoutAsync(navDone1.Task, TimeSpan.FromSeconds(15), watchdogCts.Token);
             if (!nav1Ok) throw new InvalidOperationException("test-1 NavigationCompleted thất bại.");
 
-            // Kích hoạt hành động trên trang cục bộ của test-1: đặt tiêu đề, localStorage, thông báo, tải blob.
+            // Kích hoạt hành động trên trang cục bộ của test-1: đặt tiêu đề, localStorage, thông báo, tải blob 1 (.txt).
             var core1 = s1.View.CoreWebView2;
             await core1.ExecuteScriptAsync("window.runAccount1Actions();");
 
-            // Chờ title count=3, notify>=1 và tải file xong.
+            // Chờ title count=3, notify>=1 và hoàn tất lượt tải 1.
             bool titleOk = await WaitUntilAsync(() => s1.TitleCount == 3, TimeSpan.FromSeconds(8), watchdogCts.Token);
             bool notifyOk = await WaitUntilAsync(() => s1.NotifyCount >= 1, TimeSpan.FromSeconds(10), watchdogCts.Token);
-            DownloadCompletedInfo? dlInfo = null;
+            DownloadCompletedInfo? dl1 = null;
             try
             {
-                dlInfo = await WaitWithTimeoutAsync(downloadDone1.Task, TimeSpan.FromSeconds(12), watchdogCts.Token);
+                dl1 = await WaitWithTimeoutAsync(downloadDone1.Task, TimeSpan.FromSeconds(12), watchdogCts.Token);
             }
             catch (TimeoutException) { /* kiểm bên dưới */ }
 
-            // 3. Khởi chạy test-2, kiểm tra cô lập localStorage.
+            // 3. Khởi chạy test-2, kiểm tra cô lập localStorage và tải blob 2 (report.SECRET7f3a - B1).
             host.SelectAccount("test-2");
             await host.StartAsync("test-2");
             var s2 = host.GetSession("test-2")!;
@@ -163,37 +184,53 @@ public sealed class SelftestRunner
             var val2 = DeserializeNullableString(val2Json);
             bool isolationOk = string.Equals(val1, IsoValue, StringComparison.Ordinal) && val2 is null;
 
+            await core2.ExecuteScriptAsync("window.runAccount2Download();");
+            DownloadCompletedInfo? dl2 = null;
+            try
+            {
+                dl2 = await WaitWithTimeoutAsync(downloadDone2.Task, TimeSpan.FromSeconds(12), watchdogCts.Token);
+            }
+            catch (TimeoutException) { /* kiểm bên dưới */ }
+
             // 4. Đo RAM + thử Ngủ/Thức trên test-2 (kiểm tra cơ bản).
             var totalRamMb = await host.MeasureRamAsync();
             bool ramOk = totalRamMb > 0;
             bool suspendOk = await host.SuspendAsync("test-2");
             bool resumeOk = !suspendOk || host.Resume("test-2");
 
-            // 5. Kiểm tra tệp tải về nằm đúng downloads\test-1\ và tồn tại trên đĩa.
-            var expectedDlDir = _root.DownloadDir("test-1");
-            bool downloadOk = dlInfo != null
-                && dlInfo.InAccountDir
-                && SpikeRoot.IsUnder(dlInfo.FullPath, expectedDlDir)
-                && File.Exists(dlInfo.FullPath)
-                && new FileInfo(dlInfo.FullPath).Length > 0;
+            // 5. Kiểm tra cả 2 tệp tải về nằm đúng downloads\test-1\ và downloads\test-2\ và tồn tại trên đĩa.
+            var expectedDlDir1 = _root.DownloadDir("test-1");
+            var expectedDlDir2 = _root.DownloadDir("test-2");
+            bool dl1Ok = dl1 != null
+                && dl1.InAccountDir
+                && SpikeRoot.IsUnder(dl1.FullPath, expectedDlDir1)
+                && File.Exists(dl1.FullPath)
+                && new FileInfo(dl1.FullPath).Length > 0;
+            bool dl2Ok = dl2 != null
+                && dl2.InAccountDir
+                && SpikeRoot.IsUnder(dl2.FullPath, expectedDlDir2)
+                && File.Exists(dl2.FullPath)
+                && new FileInfo(dl2.FullPath).Length > 0;
+            bool downloadOk = dl1Ok && dl2Ok;
 
-            // 6. Kiểm tra rò rỉ bí mật trong log và CSV.
-            string logText = File.Exists(_root.WebLogFile) ? File.ReadAllText(_root.WebLogFile) : string.Empty;
-            string csvText = File.Exists(_root.WebMemCsvFile) ? File.ReadAllText(_root.WebMemCsvFile) : string.Empty;
-            bool noSecretLeak = !logText.Contains(SecretToken, StringComparison.OrdinalIgnoreCase)
-                && !csvText.Contains(SecretToken, StringComparison.OrdinalIgnoreCase)
-                && !logText.Contains("report-", StringComparison.OrdinalIgnoreCase)
-                && !logText.Contains("Body ", StringComparison.OrdinalIgnoreCase);
+            // 6. Chỉ đọc phần log và CSV ghi SAU mốc bắt đầu lần chạy này (N7) và kiểm rò rỉ bí mật (B1).
+            string logText = ReadTextFromOffset(_root.WebLogFile, logStartOffset);
+            string csvText = ReadTextFromOffset(_root.WebMemCsvFile, csvStartOffset);
+            bool noSecretLeak = !ContainsSecret(logText) && !ContainsSecret(csvText);
 
             bool logHasExpectedEvents = logText.Contains("TITLE count=3", StringComparison.Ordinal)
                 && logText.Contains("NOTIFY n=1", StringComparison.Ordinal)
+                && logText.Contains("DOWNLOAD start ext=.txt", StringComparison.Ordinal)
+                && logText.Contains("DOWNLOAD start ext=other", StringComparison.Ordinal)
                 && logText.Contains("DOWNLOAD done ", StringComparison.Ordinal)
                 && logText.Contains("in_account_dir=true", StringComparison.Ordinal)
                 && logText.Contains("MEM mode=", StringComparison.Ordinal);
 
+            int dlCount = (dl1Ok ? 1 : 0) + (dl2Ok ? 1 : 0);
+            long totalDlBytes = (dl1?.Bytes ?? 0) + (dl2?.Bytes ?? 0);
             summary.AppendLine($"check.title_count_3={(titleOk ? "PASS" : "FAIL")} (actual={s1.TitleCount?.ToString() ?? "null"})");
             summary.AppendLine($"check.notify_n_1={(notifyOk ? "PASS" : "FAIL")} (actual={s1.NotifyCount})");
-            summary.AppendLine($"check.download_in_account_dir={(downloadOk ? "PASS" : "FAIL")} (bytes={dlInfo?.Bytes ?? 0})");
+            summary.AppendLine($"check.download_in_account_dir={(downloadOk ? "PASS" : "FAIL")} (count={dlCount}, bytes={totalDlBytes})");
             summary.AppendLine($"check.isolation_localstorage={(isolationOk ? "PASS" : "FAIL")} (acc1_has={(val1 != null)}, acc2_null={(val2 == null)})");
             summary.AppendLine($"check.no_secret_in_logs={(noSecretLeak ? "PASS" : "FAIL")}");
             summary.AppendLine($"check.log_events={(logHasExpectedEvents ? "PASS" : "FAIL")}");
@@ -201,13 +238,15 @@ public sealed class SelftestRunner
 
             bool allPass = titleOk && notifyOk && downloadOk && isolationOk && noSecretLeak && logHasExpectedEvents;
             exitCode = allPass ? 0 : 1;
-            _log.LogSelftest(allPass ? "pass" : "fail", $"code_{exitCode}");
+            _log.LogSelftest(allPass ? SelftestStatus.Pass : SelftestStatus.Fail, exitCode);
             WriteSummaryFile(summary, allPass ? "PASS" : "FAIL", sw.Elapsed);
         }
         catch (Exception ex)
         {
-            _log.LogError("selftest", "run", ex.GetType().Name, ex.HResult);
-            summary.AppendLine($"exception={ex.GetType().Name}: {ex.Message}");
+            var safeType = LogValue.FromException(ex);
+            _log.LogError(LogScope.Selftest, ErrorAction.Run, safeType, ex.HResult);
+            // V5: chỉ ghi tên loại lỗi + HRESULT, không ghi ex.Message.
+            summary.AppendLine($"exception={safeType.Value} hr=0x{ex.HResult:X8}");
             WriteSummaryFile(summary, "ERROR", sw.Elapsed);
             exitCode = 1;
         }
@@ -218,6 +257,24 @@ public sealed class SelftestRunner
             try { hostWindow?.Close(); } catch { /* bỏ qua */ }
             Application.Current.Shutdown(exitCode);
         }
+    }
+
+    private static bool ContainsSecret(string text) =>
+        text.Contains(SecretToken, StringComparison.OrdinalIgnoreCase)
+        || text.Contains(SecretCompact, StringComparison.OrdinalIgnoreCase)
+        || text.Contains("7f3a", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("report-", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("report.", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("Body ", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReadTextFromOffset(string path, long offset)
+    {
+        if (!File.Exists(path)) return string.Empty;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        if (offset > 0 && offset <= fs.Length)
+            fs.Seek(offset, SeekOrigin.Begin);
+        using var sr = new StreamReader(fs, Encoding.UTF8);
+        return sr.ReadToEnd();
     }
 
     private void WriteSummaryFile(StringBuilder sb, string result, TimeSpan elapsed)
@@ -239,6 +296,17 @@ public sealed class SelftestRunner
         <body>
           <h1>WebSpike Local Selftest</h1>
           <script>
+            function triggerBlobDownload(content, mime, filename) {
+              const blob = new Blob([content], { type: mime });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = filename;
+              document.body.appendChild(a);
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 5000);
+            }
+
             window.runAccount1Actions = async function () {
               document.title = "(3) Test {{SecretToken}} | Messenger";
               window.localStorage.setItem("{{IsoKey}}", "{{IsoValue}}");
@@ -261,14 +329,17 @@ public sealed class SelftestRunner
               }
 
               try {
-                const blob = new Blob(["selftest payload"], { type: "text/plain" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "report-{{SecretToken}}.txt";
-                document.body.appendChild(a);
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(url), 5000);
+                // Lượt tải 1 trên test-1: có đuôi trắng hợp lệ (.txt)
+                triggerBlobDownload("selftest payload 1", "text/plain", "report-{{SecretToken}}.txt");
+              } catch (e) {
+                console.error(e);
+              }
+            };
+
+            window.runAccount2Download = function () {
+              try {
+                // Lượt tải 2 trên test-2 (B1): không có đuôi thật, phần sau dấu chấm chứa bí mật -> phải ghi ext=other, KHÔNG lộ SECRET7f3a
+                triggerBlobDownload("selftest payload 2", "application/octet-stream", "report.{{SecretCompact}}");
               } catch (e) {
                 console.error(e);
               }

@@ -17,9 +17,11 @@ public class TitleBadgeTests
     [Theory]
     [InlineData("Zalo", null, "a", "Zalo")]
     [InlineData("[3] x", 3, "[9] a", null)]
+    [InlineData("[12+] Telegram", 12, "[9+] a", "Telegram")]
     [InlineData("(99+) WhatsApp", 99, "(9+) a", "WhatsApp")]
     [InlineData("(5) Chat | Microsoft Teams", 5, "(9) a | a", "Teams")]
     [InlineData("Microsoft Teams (7)", 7, "a (9)", "Teams")]
+    [InlineData("Microsoft Teams (7+)", 7, "a (9+)", "Teams")]
     [InlineData("(1) Telegram Web", 1, "(9) a", "Telegram")]
     [InlineData("(4) Facebook", 4, "(9) a", "Facebook")]
     [InlineData("", null, "", null)]
@@ -33,13 +35,53 @@ public class TitleBadgeTests
         Assert.Equal(expectedBrand, r.Brand);
     }
 
+    [Theory]
+    [InlineData("Teams [3]")]     // V4: [N] ở cuối không thuộc spec
+    [InlineData("(3] Zalo")]      // V4: ngoặc lệch
+    [InlineData("[3) Zalo")]      // V4: ngoặc lệch
+    [InlineData("Zalo 3")]        // không có ngoặc
+    public void ExtractCount_RejectsMismatchedOrTrailingSquareBrackets(string raw)
+    {
+        Assert.Null(TitleBadge.ExtractCount(raw));
+    }
+
     [Fact]
     public void BuildShape_VietnameseNfdDecomposed_CollapsesLettersAndDiacriticsToSingleA()
     {
-        // Chữ tiếng Việt dạng NFD (tổ hợp dấu)
         var nfd = "(2) Nguyễn Thị Ánh Tuyết - Messenger".Normalize(NormalizationForm.FormD);
         var shape = TitleBadge.BuildShape(nfd);
         Assert.Equal("(9) a - a", shape);
+    }
+
+    [Theory]
+    [InlineData("🔥 (2) Chat 😀", "* (9) a *")]
+    [InlineData("x\u00B2 + \u2460 + \u216B", "a9 + 9 + 9")] // ², ①, Ⅻ (No/Nl -> 9)
+    [InlineData("|\u2028|", "| |")]                           // U+2028 LineSeparator -> ASCII space
+    [InlineData("|\u2029|", "| |")]                           // U+2029 ParagraphSeparator -> ASCII space
+    [InlineData("|\u0085|", "| |")]                           // C1 NEL -> ASCII space
+    [InlineData("a\u202Eb", "aa")]                            // U+202E RLO bị loại bỏ hoàn toàn
+    [InlineData("Chat \"Secret\"", "Chat 'Secret'")]          // kiểm riêng bên dưới
+    public void BuildShape_SanitizesEmojiSpecialNumbersBidiAndLineSeparators(string raw, string expected)
+    {
+        if (raw == "Chat \"Secret\"")
+            expected = "a 'a'";
+
+        var shape = TitleBadge.BuildShape(raw);
+        Assert.Equal(expected, shape);
+        Assert.True(TitleBadge.IsSafeShape(shape));
+    }
+
+    [Fact]
+    public void BuildShape_SurrogatePairAtPosition40_DoesNotSplitSurrogate()
+    {
+        // 39 ký tự '|' + emoji cặp surrogate ở vị trí 40 -> cắt đúng 40 rune, không có nửa surrogate lỗi.
+        var raw = new string('|', 39) + "😀🔥";
+        var shape = TitleBadge.BuildShape(raw);
+
+        Assert.Equal(40, shape.Length);
+        Assert.Equal(new string('|', 39) + "*", shape);
+        Assert.All(shape, ch => Assert.False(char.IsSurrogate(ch)));
+        Assert.True(TitleBadge.IsSafeShape(shape));
     }
 
     [Theory]
@@ -49,14 +91,21 @@ public class TitleBadgeTests
     [InlineData("한국어 메시지 [9+] WhatsApp")]
     [InlineData("Привет мир — Teams (1)")]
     [InlineData("ABCxyz Đđ Ăă Ââ Êê Ôô Ơơ Ưư 12345")]
-    public void BuildShape_NeverContainsAnyLetterOtherThanLowercaseA(string raw)
+    [InlineData("🔥👨‍👩‍👧‍👦❤️ x² ① Ⅻ \u202E\u2028\u2029\u0085 \"quote\" \t\r\n")]
+    public void BuildShape_OnlyContainsLowerA_Digit9_AndSafeAsciiNonAlphanumeric(string raw)
     {
         var shape = TitleBadge.BuildShape(raw);
         Assert.True(shape.Length <= TitleBadge.MaxShapeLength);
-        foreach (var rune in shape.EnumerateRunes())
+        Assert.True(TitleBadge.IsSafeShape(shape));
+
+        foreach (var ch in shape)
         {
-            if (Rune.IsLetter(rune))
-                Assert.Equal(new Rune('a'), rune);
+            Assert.True(ch >= 0x20 && ch <= 0x7E, $"Ký tự ngoài ASCII in được: U+{(int)ch:X4}");
+            Assert.NotEqual('"', ch);
+            if (char.IsLetter(ch))
+                Assert.Equal('a', ch);
+            if (char.IsDigit(ch))
+                Assert.Equal('9', ch);
         }
     }
 

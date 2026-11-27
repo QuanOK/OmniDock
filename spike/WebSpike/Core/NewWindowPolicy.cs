@@ -7,11 +7,20 @@ public enum NewWindowAction
     ChildWindow,
     /// <summary>Mở bằng trình duyệt mặc định của hệ điều hành (host ngoài).</summary>
     ExternalBrowser,
-    /// <summary>Chặn (scheme không hợp lệ hoặc popup tự mở ngoài nền tảng không do người dùng bấm).</summary>
+    /// <summary>Popup trống (about:blank / URI rỗng) do người dùng bấm: dùng WebView ẩn chờ điều hướng http(s) đầu tiên để quyết định.</summary>
+    DeferredPopup,
+    /// <summary>Chặn (scheme không hợp lệ hoặc popup không do người dùng bấm).</summary>
     Block,
 }
 
-/// <summary>Chính sách phân loại NewWindowRequested theo S0-SPEC §5.</summary>
+public enum ChildNavigationAction
+{
+    Allow,
+    CancelAndOpenExternal,
+    Cancel,
+}
+
+/// <summary>Chính sách phân loại NewWindowRequested và điều hướng cửa sổ con theo S0-SPEC §5.</summary>
 public static class NewWindowPolicy
 {
     public static readonly string[] PlatformAndAuthDomains =
@@ -53,24 +62,65 @@ public static class NewWindowPolicy
         bool isUserInitiated,
         IReadOnlyList<string>? extraInternalDomains = null)
     {
+        // Popup rỗng / about:blank chỉ được phép mở dạng chờ (DeferredPopup) khi do người dùng bấm; tự mở -> Block.
         if (string.IsNullOrWhiteSpace(rawUri))
-            return isUserInitiated ? NewWindowAction.ChildWindow : NewWindowAction.Block;
+            return isUserInitiated ? NewWindowAction.DeferredPopup : NewWindowAction.Block;
 
         if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out var u))
             return NewWindowAction.Block;
 
         if (u.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase))
-            return NewWindowAction.ChildWindow;
+            return isUserInitiated ? NewWindowAction.DeferredPopup : NewWindowAction.Block;
 
         if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)
             return NewWindowAction.Block;
 
-        if (IsHostInList(u.Host, PlatformAndAuthDomains)
-            || (extraInternalDomains != null && IsHostInList(u.Host, extraInternalDomains)))
+        if (IsHostAllowed(u.Host, extraInternalDomains))
             return NewWindowAction.ChildWindow;
 
         return isUserInitiated ? NewWindowAction.ExternalBrowser : NewWindowAction.Block;
     }
+
+    /// <summary>
+    /// Kiểm tra điều hướng trong cửa sổ con (PopupWindow):
+    /// - about:* -> Allow (trạng thái khởi đầu)
+    /// - http(s) thuộc danh sách nền tảng/đăng nhập (kèm extraAuthHosts) -> Allow
+    /// - http(s) ngoài danh sách -> CancelAndOpenExternal
+    /// - scheme khác -> Cancel
+    /// </summary>
+    public static ChildNavigationAction ClassifyChildNavigation(
+        string? rawUri,
+        IReadOnlyList<string>? extraInternalDomains = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri))
+            return ChildNavigationAction.Cancel;
+
+        if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out var u))
+            return ChildNavigationAction.Cancel;
+
+        if (u.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase))
+            return ChildNavigationAction.Allow;
+
+        if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)
+            return ChildNavigationAction.Cancel;
+
+        return IsHostAllowed(u.Host, extraInternalDomains)
+            ? ChildNavigationAction.Allow
+            : ChildNavigationAction.CancelAndOpenExternal;
+    }
+
+    /// <summary>true nếu URI là http(s) và host thuộc danh sách nền tảng/đăng nhập (hoặc extraInternalDomains).</summary>
+    public static bool IsAllowedInternalUri(string? rawUri, IReadOnlyList<string>? extraInternalDomains = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri)) return false;
+        if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out var u)) return false;
+        if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps) return false;
+        return IsHostAllowed(u.Host, extraInternalDomains);
+    }
+
+    public static bool IsHostAllowed(string? host, IReadOnlyList<string>? extraInternalDomains = null) =>
+        IsHostInList(host, PlatformAndAuthDomains)
+        || (extraInternalDomains != null && IsHostInList(host, extraInternalDomains));
 
     /// <summary>true nếu host khớp chính xác hoặc là subdomain (chống giả mạo kiểu evilzalo.me).</summary>
     public static bool IsHostInList(string? host, IReadOnlyList<string> domains)
@@ -78,6 +128,7 @@ public static class NewWindowPolicy
         if (string.IsNullOrWhiteSpace(host)) return false;
         foreach (var d in domains)
         {
+            if (string.IsNullOrWhiteSpace(d)) continue;
             if (host.Equals(d, StringComparison.OrdinalIgnoreCase)
                 || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase))
                 return true;

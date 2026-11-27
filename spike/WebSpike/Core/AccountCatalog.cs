@@ -1,17 +1,28 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace WebSpike.Core;
 
 public sealed record WebAccountInfo(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("platform")] string Platform,
-    [property: JsonPropertyName("url")] string Url);
+    [property: JsonPropertyName("url")] string Url,
+    [property: JsonPropertyName("extraAuthHosts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? ExtraAuthHosts = null);
 
-/// <summary>Danh mục 10 tài khoản Web mặc định theo S0-SPEC §2, đọc/ghi web-accounts.json.</summary>
+public sealed record WebAccountsConfig(
+    [property: JsonPropertyName("accounts")] IReadOnlyList<WebAccountInfo> Accounts,
+    [property: JsonPropertyName("extraAuthHosts")] IReadOnlyList<string> ExtraAuthHosts);
+
+/// <summary>Danh mục 10 tài khoản Web mặc định theo S0-SPEC §2, đọc/ghi web-accounts.json (hỗ trợ extraAuthHosts cho SSO).</summary>
 public static class AccountCatalog
 {
+    private static readonly Regex ValidDomainRegex = new(
+        "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
@@ -32,47 +43,109 @@ public static class AccountCatalog
         new("whatsapp-2",  "whatsapp",  "https://web.whatsapp.com/"),
     };
 
-    /// <summary>Đọc web-accounts.json; nếu chưa có thì ghi danh mục mặc định rồi trả về.</summary>
-    public static IReadOnlyList<WebAccountInfo> LoadOrCreate(SpikeRoot root)
+    /// <summary>Đọc web-accounts.json (hỗ trợ cả dạng object { extraAuthHosts, accounts } và mảng cũ); nếu chưa có thì tạo mặc định.</summary>
+    public static WebAccountsConfig LoadConfigOrCreate(SpikeRoot root)
     {
         if (!File.Exists(root.AccountsFile))
         {
-            Save(root, Defaults);
-            return Defaults;
+            var defaultCfg = new WebAccountsConfig(Defaults, Array.Empty<string>());
+            SaveConfig(root, defaultCfg);
+            return defaultCfg;
         }
 
         try
         {
             var json = File.ReadAllText(root.AccountsFile);
-            var parsed = JsonSerializer.Deserialize<List<WebAccountInfo>>(json, JsonOpts);
-            if (parsed == null || parsed.Count == 0)
+            using var doc = JsonDocument.Parse(json);
+            var rootElem = doc.RootElement;
+
+            List<WebAccountInfo>? parsedAccounts = null;
+            var extraHosts = new List<string>();
+
+            if (rootElem.ValueKind == JsonValueKind.Array)
             {
-                Save(root, Defaults);
-                return Defaults;
+                parsedAccounts = JsonSerializer.Deserialize<List<WebAccountInfo>>(json, JsonOpts);
+            }
+            else if (rootElem.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in rootElem.EnumerateObject())
+                {
+                    if (prop.Name.Equals("accounts", StringComparison.OrdinalIgnoreCase)
+                        && prop.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        parsedAccounts = prop.Value.Deserialize<List<WebAccountInfo>>(JsonOpts);
+                    }
+                    else if (prop.Name.Equals("extraAuthHosts", StringComparison.OrdinalIgnoreCase)
+                        && prop.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var h in prop.Value.EnumerateArray())
+                        {
+                            if (h.ValueKind == JsonValueKind.String && NormalizeDomain(h.GetString()) is { } norm)
+                                extraHosts.Add(norm);
+                        }
+                    }
+                }
+            }
+
+            if (parsedAccounts == null || parsedAccounts.Count == 0)
+            {
+                var defaultCfg = new WebAccountsConfig(Defaults, DeduplicateHosts(extraHosts));
+                SaveConfig(root, defaultCfg);
+                return defaultCfg;
             }
 
             var valid = new List<WebAccountInfo>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in parsed)
+            foreach (var item in parsedAccounts)
             {
                 if (item == null || !AccountId.IsValid(item.Id) || !seen.Add(item.Id)) continue;
                 if (!Uri.TryCreate(item.Url, UriKind.Absolute, out var u)
                     || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps))
                     continue;
                 var platform = string.IsNullOrWhiteSpace(item.Platform) ? "web" : item.Platform.Trim().ToLowerInvariant();
-                valid.Add(new WebAccountInfo(item.Id, platform, u.AbsoluteUri));
+                IReadOnlyList<string>? accExtra = null;
+                if (item.ExtraAuthHosts is { Count: > 0 })
+                {
+                    var normList = item.ExtraAuthHosts
+                        .Select(NormalizeDomain)
+                        .Where(d => d != null)
+                        .Select(d => d!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    if (normList.Count > 0) accExtra = normList;
+                }
+                valid.Add(new WebAccountInfo(item.Id, platform, u.AbsoluteUri, accExtra));
             }
-            return valid.Count > 0 ? valid : Defaults;
+
+            return new WebAccountsConfig(
+                valid.Count > 0 ? valid : Defaults,
+                DeduplicateHosts(extraHosts));
         }
         catch
         {
-            return Defaults;
+            return new WebAccountsConfig(Defaults, Array.Empty<string>());
         }
     }
 
-    public static void Save(SpikeRoot root, IReadOnlyList<WebAccountInfo> accounts)
+    public static IReadOnlyList<WebAccountInfo> LoadOrCreate(SpikeRoot root) =>
+        LoadConfigOrCreate(root).Accounts;
+
+    public static void SaveConfig(SpikeRoot root, WebAccountsConfig config)
     {
-        var json = JsonSerializer.Serialize(accounts, JsonOpts);
+        var json = JsonSerializer.Serialize(config, JsonOpts);
         AtomicFile.WriteAllText(root.AccountsFile, json);
     }
+
+    public static void Save(SpikeRoot root, IReadOnlyList<WebAccountInfo> accounts, IReadOnlyList<string>? extraAuthHosts = null) =>
+        SaveConfig(root, new WebAccountsConfig(accounts, extraAuthHosts ?? Array.Empty<string>()));
+
+    public static string? NormalizeDomain(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim().TrimStart('.').ToLowerInvariant();
+        return ValidDomainRegex.IsMatch(s) ? s : null;
+    }
+
+    private static IReadOnlyList<string> DeduplicateHosts(IEnumerable<string> hosts) =>
+        hosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 }

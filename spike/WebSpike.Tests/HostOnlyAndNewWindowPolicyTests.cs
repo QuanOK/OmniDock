@@ -31,23 +31,43 @@ public class HostOnlyAndNewWindowPolicyTests
     [InlineData("https://scontent.fbcdn.net/v/file", true, NewWindowAction.ChildWindow)]
     [InlineData("https://web.telegram.org/k/", true, NewWindowAction.ChildWindow)]
     [InlineData("https://web.whatsapp.com/", true, NewWindowAction.ChildWindow)]
-    [InlineData("about:blank", true, NewWindowAction.ChildWindow)]
+    [InlineData("about:blank", true, NewWindowAction.DeferredPopup)]
+    [InlineData("about:blank", false, NewWindowAction.Block)]
+    [InlineData("", true, NewWindowAction.DeferredPopup)]
+    [InlineData("", false, NewWindowAction.Block)]
     [InlineData("https://example.com/article", true, NewWindowAction.ExternalBrowser)]
     [InlineData("https://evilzalo.me/phish", true, NewWindowAction.ExternalBrowser)]
     [InlineData("https://facebook.com.evil.org/phish", true, NewWindowAction.ExternalBrowser)]
     [InlineData("https://example.com/ad-popup", false, NewWindowAction.Block)]
     [InlineData("file:///C:/Windows/win.ini", true, NewWindowAction.Block)]
     [InlineData("javascript:void(0)", true, NewWindowAction.Block)]
-    public void NewWindowPolicy_ClassifiesPlatformExternalAndBlockedUrls(
+    public void NewWindowPolicy_ClassifiesPlatformExternalDeferredAndBlockedUrls(
         string uri, bool userInitiated, NewWindowAction expected)
     {
         Assert.Equal(expected, NewWindowPolicy.Classify(uri, userInitiated));
     }
 
     [Fact]
-    public void NewWindowPolicy_SupportsExtraInternalDomainsForSelftest()
+    public void NewWindowPolicy_SupportsExtraInternalDomainsAndEnterpriseSso()
     {
         var act = NewWindowPolicy.Classify("https://selftest.local/popup.html", false, new[] { "selftest.local" });
         Assert.Equal(NewWindowAction.ChildWindow, act);
+
+        var okta = NewWindowPolicy.Classify("https://company.okta.com/oauth2/authorize", true, new[] { "okta.com" });
+        Assert.Equal(NewWindowAction.ChildWindow, okta);
+    }
+
+    [Theory]
+    [InlineData("about:blank", ChildNavigationAction.Allow)]
+    [InlineData("https://login.microsoftonline.com/oauth2", ChildNavigationAction.Allow)]
+    [InlineData("https://sso.corp.okta.com/login", ChildNavigationAction.Allow)]
+    [InlineData("https://bat-ky.example/phish", ChildNavigationAction.CancelAndOpenExternal)]
+    [InlineData("file:///C:/Windows/win.ini", ChildNavigationAction.Cancel)]
+    [InlineData("javascript:alert(1)", ChildNavigationAction.Cancel)]
+    [InlineData("", ChildNavigationAction.Cancel)]
+    public void NewWindowPolicy_ClassifyChildNavigation_EnforcesAllowedHosts(string uri, ChildNavigationAction expected)
+    {
+        var act = NewWindowPolicy.ClassifyChildNavigation(uri, new[] { "okta.com" });
+        Assert.Equal(expected, act);
     }
 }

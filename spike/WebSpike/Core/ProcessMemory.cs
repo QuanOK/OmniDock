@@ -1,9 +1,9 @@
-// Nguồn: MultiDepLao src/MultiDepLao.Win32/ProcessTree.cs (GPL-3.0) — mở rộng lấy cả PrivateUsage và WorkingSetSize
+// Nguồn: MultiDepLao src/MultiDepLao.Win32/ProcessTree.cs (GPL-3.0) — mở rộng lấy cả PrivateUsage, WorkingSetSize và kiểm thời điểm tạo (chống PID tái dùng)
 using System.Runtime.InteropServices;
 
 namespace WebSpike.Core;
 
-/// <summary>Đo RAM cây tiến trình qua Win32 Toolhelp32 + GetProcessMemoryInfo (không WMI).</summary>
+/// <summary>Đo RAM cây tiến trình qua Win32 Toolhelp32 + GetProcessMemoryInfo + GetProcessTimes (không WMI).</summary>
 public static class ProcessMemory
 {
     private const uint TH32CS_SNAPPROCESS = 0x00000002;
@@ -41,6 +41,14 @@ public static class ProcessMemory
         public UIntPtr PrivateUsage;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILETIME
+    {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+        public long ToInt64() => ((long)dwHighDateTime << 32) | dwLowDateTime;
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
 
@@ -59,11 +67,32 @@ public static class ProcessMemory
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(
+        IntPtr hProcess,
+        out FILETIME lpCreationTime,
+        out FILETIME lpExitTime,
+        out FILETIME lpKernelTime,
+        out FILETIME lpUserTime);
+
     [DllImport("psapi.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetProcessMemoryInfo(IntPtr hProcess, out PROCESS_MEMORY_COUNTERS_EX ppsmemCounters, uint cb);
 
-    /// <summary>Tập PID gốc cùng mọi hậu duệ theo snapshot Toolhelp32.</summary>
+    /// <summary>Lấy thời điểm tạo tiến trình (FILETIME ticks) để loại tiến trình con mồ côi do PID tái dùng; null nếu không mở được.</summary>
+    public static long? GetCreationTimeTicks(uint pid)
+    {
+        var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            return GetProcessTimes(h, out var created, out _, out _, out _) ? created.ToInt64() : null;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>Tập PID gốc cùng mọi hậu duệ theo snapshot Toolhelp32, lọc theo thời điểm tạo (con không thể cũ hơn cha).</summary>
     public static HashSet<uint> Descendants(uint rootPid)
     {
         var parentOf = new Dictionary<uint, uint>();
@@ -82,6 +111,17 @@ public static class ProcessMemory
             finally { CloseHandle(snap); }
         }
 
+        var creationCache = new Dictionary<uint, long?> { [rootPid] = GetCreationTimeTicks(rootPid) };
+        long? CreatedOf(uint pid)
+        {
+            if (!creationCache.TryGetValue(pid, out var t))
+            {
+                t = GetCreationTimeTicks(pid);
+                creationCache[pid] = t;
+            }
+            return t;
+        }
+
         var set = new HashSet<uint> { rootPid };
         bool added = true;
         while (added)
@@ -91,6 +131,12 @@ public static class ProcessMemory
             {
                 if (kv.Key != kv.Value && !set.Contains(kv.Key) && set.Contains(kv.Value))
                 {
+                    var parentTime = CreatedOf(kv.Value);
+                    var childTime = CreatedOf(kv.Key);
+                    // Nếu đọc được cả 2 mốc và tiến trình "con" tạo TRƯỚC tiến trình "cha" -> PID cha đã bị tái dùng, bỏ qua.
+                    if (parentTime.HasValue && childTime.HasValue && childTime.Value < parentTime.Value)
+                        continue;
+
                     set.Add(kv.Key);
                     added = true;
                 }

@@ -20,15 +20,23 @@ public sealed class FaviconUnreadDetector
     public static bool IsBadge(string? uri) =>
         uri != null && uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Phân loại favicon an toàn để ghi log theo S0-SPEC §4: data | http | other.</summary>
-    public static string KindOf(string? uri)
+    /// <summary>Phân loại favicon an toàn để ghi log theo S0-SPEC §4: data | http | other | none.</summary>
+    public static FaviconKind KindEnumOf(string? uri)
     {
-        if (string.IsNullOrEmpty(uri)) return "none";
-        if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return "data";
+        if (string.IsNullOrEmpty(uri)) return FaviconKind.None;
+        if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return FaviconKind.Data;
         if (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return "http";
-        return "other";
+            || uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return FaviconKind.Http;
+        return FaviconKind.Other;
     }
+
+    public static string KindOf(string? uri) => KindEnumOf(uri) switch
+    {
+        FaviconKind.Data => "data",
+        FaviconKind.Http => "http",
+        FaviconKind.Other => "other",
+        _ => "none",
+    };
 
     public const int MoreThanFive = 6;
 
