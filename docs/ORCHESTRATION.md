@@ -37,8 +37,10 @@ Thử nghiệm sau: `gemini-pro-orchestrator-neon` (Neon lập kế hoạch + Hy
 | Bot B | nghien-cuu | gemini-4-neon-medium | Nghiên cứu tài liệu công khai, bắt buộc URL nguồn | 2026-11-27 (đổi từ hydrogen-high) |
 | Bot B | nghien-cuu-2 | gemini-4-hydrogen-high | Ý kiến thứ hai, khác model với nghien-cuu | 2026-11-27 (đổi từ carbon-high sau thử nghiệm) |
 | Bot B | tro-ly | gemini-4-hydrogen-medium | Việc khối lượng lớn, đơn giản (tóm tắt, định dạng) | 2026-11-23 |
-| Agent A | (chưa có) | | | |
-| Skill | (chưa có) | | | |
+| Agent A | win32-engineer | opus / high (`.claude/agents/win32-engineer.md`) | Mã rủi ro cao: tiến trình, chốt PID, dán cửa sổ, focus/IME, DPI | 2026-11-27 |
+| Skill | de-bai-gemini | `.claude/skills/de-bai-gemini/` | Mẫu đề bài bot thợ + ràng buộc chép sẵn + đề bài soát mã + vòng sửa | 2026-11-27 |
+| Skill | an-toan-tien-trinh | `.claude/skills/an-toan-tien-trinh/` | Chụp tiến trình thật trước/sau, gỡ biến môi trường, chốt PID, đóng an toàn, checklist review | 2026-11-27 |
+| Spec | S0-SPEC | `docs/S0-SPEC.md` | Hợp đồng chung GĐ0 (thư mục, TK, log làm sạch, badge, WebSpike, NativeSpike) | 2026-11-27 |
 
 Ghi chú cấu hình: sửa trường `model` của bot trong `D:\Projects\BotWorker\team.json`, chỉ phòng `omnidock`.
 Sau khi sửa team.json: `python D:\Projects\BotWorker\start_team.py init --dept omnidock --force` để tạo lại GEMINI.md.

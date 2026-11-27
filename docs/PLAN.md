@@ -36,7 +36,8 @@ còn đăng nhập sau khởi động lại · ghi khả năng gọi. Thất b�
 | S0-D Soát chéo | B kiem-tra-ma (neon-medium) soát S0-B; B kiem-tra-claude (claude-opus-5-5-high qua agy) soát S0-A; Orchestrator kiểm lại + build/test | | Diff + build/test |
 | S0-E Test thật | Người dùng | | Chạy checklist (quét QR, đăng nhập TK test), gửi kết quả; Orchestrator đọc log → SPIKE §4, PROVIDERS.md, LIMITATIONS.md |
 Song song: S0-A, S0-B, S0-C (3 việc). Tạo trong giai đoạn này: skill `de-bai-gemini` (mẫu đề bài + ràng buộc cứng),
-skill `an-toan-tien-trinh` (chốt PID, gỡ biến ELECTRON*, chỉ tắt tiến trình của mình), agent `win32-engineer` (sonnet).
+skill `an-toan-tien-trinh` (chốt PID, gỡ biến ELECTRON*, chỉ tắt tiến trình của mình), agent `win32-engineer` (opus/high).
+Hợp đồng chung cho S0-A/B/C: `docs/S0-SPEC.md`.
 
 ## Giai đoạn 1: Lõi + giao diện provider
 - Orchestrator viết spec giao diện (IPlatformProvider/IAccountSession) → opus/high review thiết kế (1 lượt).
