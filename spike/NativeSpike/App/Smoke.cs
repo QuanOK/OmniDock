@@ -16,7 +16,7 @@ public static class Smoke
     private sealed class Row
     {
         public string Acc = "";
-        public string Launch = "-", Window = "-", Glue = "-", Pid = "-", Mem = "-", Title = "-", Close = "-", Gone = "-";
+        public string Launch = "-", Window = "-", Glue = "-", Pid = "-", Mem = "-", Title = "-", Data = "-", Close = "-", Gone = "-";
         public bool Ok;
         public bool Skipped;
     }
@@ -74,7 +74,13 @@ public static class Smoke
                 row.Mem = m == null ? "null" : $"private={m.PrivateMb:F0}MB ws={m.WorkingSetMb:F0}MB procs={m.Procs}";
                 var t = c.Titles.Last(s.Acc.Value);
                 row.Title = t?.ToLogFields() ?? "null";
-                row.Ok = rep is { RectMatch: true, OwnerIsHost: true, TopLevel: true } && g.Ok && winInTree && m is { PrivateBytes: > 0 };
+                // Dữ liệu nằm trong thư mục TK: Telegram → <acc>\tdata (theo -workdir); Zalo → <acc>\AppData\Roaming\ZaloData.
+                var accDir = c.Root.AccountDir(s.Acc);
+                bool dataIn = await SelfTest.WaitUntil(() => Directory.Exists(s.Acc.Platform == NativePlatform.TelegramDesktop
+                    ? Path.Combine(accDir, "tdata") : Path.Combine(accDir, "AppData", "Roaming", "ZaloData")), TimeSpan.FromSeconds(10), null, 500);
+                row.Data = $"in_account_dir={dataIn}";
+                c.Log.Info(s.Acc.Value, "SMOKE", $"event=data in_account_dir={(dataIn ? "true" : "false")}");
+                row.Ok = rep is { RectMatch: true, OwnerIsHost: true, TopLevel: true } && g.Ok && winInTree && m is { PrivateBytes: > 0 } && dataIn;
             }
 
             // 3. Song song: mọi TK đã bật còn sống cùng lúc?
@@ -100,7 +106,8 @@ public static class Smoke
             int exit = rows.Where(r => !r.Skipped).All(r => r.Ok) ? 0 : 1;
             finished = true;
             watchdog.Stop();
-            Write(c, rows, sw, exit, $"parallel_all_alive={allAlive}");
+            var flagged = c.Reg.Check(c.Log, null, "smoke_end");
+            Write(c, rows, sw, exit, $"parallel_all_alive={allAlive} regwatch_flagged={(flagged.Count == 0 ? "none" : string.Join(",", flagged))}");
             w.Close();
             Application.Current.Shutdown(exit);
         }
@@ -108,7 +115,7 @@ public static class Smoke
         {
             c.Log.Error(null, "SMOKE", $"event=exception error={ex.GetType().Name}");
             foreach (var s in started) await CloseOne(c, s, new Row());
-            if (!finished) { finished = true; Write(c, rows, sw, 1, "exception " + ex.GetType().Name + ": " + ex.Message); w.Close(); Application.Current.Shutdown(1); }
+            if (!finished) { finished = true; Write(c, rows, sw, 1, $"exception {ex.GetType().Name} hresult=0x{ex.HResult:X8}"); w.Close(); Application.Current.Shutdown(1); }
         }
     }
 
@@ -147,6 +154,7 @@ public static class Smoke
             sb.AppendLine($"  pid:    {r.Pid}");
             sb.AppendLine($"  mem:    {r.Mem}");
             sb.AppendLine($"  title:  {r.Title}");
+            sb.AppendLine($"  data:   {r.Data}");
             sb.AppendLine($"  close:  {r.Close} {r.Gone}");
         }
         try { File.WriteAllText(Path.Combine(c.Root.LogsDir, "smoke.txt"), sb.ToString(), new UTF8Encoding(false)); } catch { }

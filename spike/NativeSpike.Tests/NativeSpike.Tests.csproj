@@ -24,6 +24,11 @@
     <Compile Include="..\NativeSpike\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <Compile Include="..\NativeSpike\Win32\GluePolicy.cs" Link="Win32\GluePolicy.cs" />
     <Compile Include="..\NativeSpike\Win32\Native.cs" Link="Win32\Native.cs" />
+    <!-- RegWatch: chỉ test hàm thuần (ExeOf/Classify/SafeName). ProcessControl + WindowFinder: chỉ test đường TỪ CHỐI
+         với FakeProbe (chốt từ chối trước mọi lời gọi Win32, không đụng tiến trình thật). -->
+    <Compile Include="..\NativeSpike\Win32\RegWatch.cs" Link="Win32\RegWatch.cs" />
+    <Compile Include="..\NativeSpike\Win32\ProcessControl.cs" Link="Win32\ProcessControl.cs" />
+    <Compile Include="..\NativeSpike\Win32\WindowFinder.cs" Link="Win32\WindowFinder.cs" />
   </ItemGroup>
 
 </Project>

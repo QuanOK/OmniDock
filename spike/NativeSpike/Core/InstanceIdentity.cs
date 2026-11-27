@@ -64,11 +64,14 @@ public sealed class PidGate
     public PidGate(SpikeRoot root, IProcessProbe probe, int? selfPid = null)
     { _root = root; _probe = probe; _selfPid = selfPid ?? Environment.ProcessId; }
 
-    private int? ParentOfSelf()
+    private int? ParentOfSelf(IReadOnlyDictionary<int, int>? map = null)
     {
-        try { return _probe.ParentMap().TryGetValue(_selfPid, out var pp) ? pp : null; }
+        try { return (map ?? _probe.ParentMap()).TryGetValue(_selfPid, out var pp) ? pp : null; }
         catch { return null; }
     }
+
+    /// <summary>PID là tiến trình hiện tại hoặc cha của nó (không bao giờ được đóng).</summary>
+    public bool IsSelfOrParent(int pid) => pid == _selfPid || pid == ParentOfSelf();
 
     public GateResult VerifyAccount(AccountId acc)
     {
@@ -98,8 +101,15 @@ public sealed class PidGate
             return GateResult.Fail(RefuseReason.IdentityMismatch, "thời điểm tạo lệch od.pid (PID tái dùng)");
         if (!SpikeRoot.IsUnder(info.ExePath, _root.EnginesDir))
             return GateResult.Fail(RefuseReason.OutsideEngines, "exe nằm ngoài engines");
-        if (expectExe != null && !string.Equals(Path.GetFullPath(expectExe), Path.GetFullPath(info.ExePath), StringComparison.OrdinalIgnoreCase))
-            return GateResult.Fail(RefuseReason.ExeMismatch, "exe khác od.pid");
+        if (expectExe != null)
+        {
+            string a, b;
+            try { a = Path.GetFullPath(expectExe); b = Path.GetFullPath(info.ExePath); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            { return GateResult.Fail(RefuseReason.BadPidFile, "exe trong od.pid không hợp lệ"); }
+            if (!string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+                return GateResult.Fail(RefuseReason.ExeMismatch, "exe khác od.pid");
+        }
         return GateResult.Pass(new VerifiedProcess(info.Pid, info.CreatedUtc, info.ExePath));
     }
 
@@ -120,6 +130,7 @@ public sealed class PidGate
         IReadOnlyDictionary<int, int>? parentMap = null)
     {
         var map = parentMap ?? _probe.ParentMap();
+        int? selfParent = ParentOfSelf(map);
         var children = new Dictionary<int, List<int>>();
         foreach (var kv in map)
         {
@@ -138,11 +149,12 @@ public sealed class PidGate
             foreach (var kid in kids)
             {
                 if (!seen.Add(kid)) continue;
-                if (kid == _selfPid) { refused?.Add((kid, RefuseReason.SelfOrParent)); continue; }
+                if (kid == _selfPid || kid == selfParent) { refused?.Add((kid, RefuseReason.SelfOrParent)); continue; }
                 var info = _probe.Get(kid);
                 if (info == null) continue;
                 if (info.ExePath == null || info.CreatedUtc == DateTime.MinValue) { refused?.Add((kid, RefuseReason.AccessDenied)); continue; }
-                if (info.CreatedUtc + CreatedTolerance < parent.CreatedUtc) { refused?.Add((kid, RefuseReason.NotInTree)); continue; }
+                // Trên Windows con luôn tạo sau (hoặc cùng lúc) cha; tạo trước cha = PPID trỏ tới PID đã tái dùng.
+                if (info.CreatedUtc < parent.CreatedUtc) { refused?.Add((kid, RefuseReason.NotInTree)); continue; }
                 if (!SpikeRoot.IsUnder(info.ExePath, _root.EnginesDir)) { refused?.Add((kid, RefuseReason.OutsideEngines)); continue; }
                 var vp = new VerifiedProcess(kid, info.CreatedUtc, info.ExePath);
                 result.Add((vp, depth + 1));

@@ -12,7 +12,7 @@ public sealed record MemSample(int Procs, long PrivateBytes, long WorkingSetByte
     public double WorkingSetMb => WorkingSetBytes / 1048576.0;
 }
 
-public enum CloseOutcome { Closed, AlreadyGone, Refused, Timeout, NoWindow }
+public enum CloseOutcome { Closed, AlreadyGone, Refused, Timeout, NoWindow, Busy }
 
 /// <summary>
 /// MỌI thao tác đóng/tắt tiến trình đi qua lớp này và qua <see cref="PidGate"/> (skill an-toan-tien-trinh §3–4):
@@ -88,7 +88,7 @@ public sealed class ProcessControl
     /// <summary>Mở handle, kiểm lại danh tính TRÊN CÙNG handle (chống PID tái dùng giữa kiểm và tắt), rồi TerminateProcess.</summary>
     private bool TerminateVerified(AccountId acc, VerifiedProcess p)
     {
-        if (p.Pid == Environment.ProcessId) { _log.Warn(acc.Value, "REFUSE", $"pid={p.Pid} reason=SelfOrParent"); return false; }
+        if (_gate.IsSelfOrParent(p.Pid)) { _log.Warn(acc.Value, "REFUSE", $"pid={p.Pid} reason=SelfOrParent"); return false; }
         var h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, p.Pid);
         if (h == IntPtr.Zero) return false;
         try

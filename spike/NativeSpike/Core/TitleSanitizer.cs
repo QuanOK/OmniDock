@@ -87,9 +87,9 @@ public static class TitleSanitizer
                 sb.Append('a');
                 i = j;
             }
-            else if (char.IsDigit(c))
+            else if (char.IsDigit(title, i))
             {
-                while (i < n && char.IsDigit(title[i])) i++;
+                while (i < n && char.IsDigit(title, i)) i += Len(title, i);   // gồm chữ số ngoài BMP (cặp surrogate)
                 sb.Append('9');
             }
             else if (char.IsControl(c)) { sb.Append('?'); i++; }

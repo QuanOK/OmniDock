@@ -84,7 +84,9 @@ public sealed class GlueWindow
     /// <summary>Cửa sổ còn trạng thái "đã dán" từ lần chạy trước (host chết) → chuẩn hóa trạng thái gốc để Restore hợp lý.</summary>
     private void SanitizeOriginal()
     {
-        bool stuck = (_origExStyle & WS_EX_TOOLWINDOW) != 0 && (_origStyle & WS_CAPTION) != WS_CAPTION;
+        // Kẹt trạng thái dán: không caption + (tool window HOẶC owner là cửa sổ đã chết / của tiến trình khác — chế độ --no-toolwindow).
+        bool ownerForeign = _origOwner != IntPtr.Zero && (!IsWindow(_origOwner) || PidOf(_origOwner) != Pid);
+        bool stuck = (_origStyle & WS_CAPTION) != WS_CAPTION && ((_origExStyle & WS_EX_TOOLWINDOW) != 0 || ownerForeign);
         if (stuck)
         {
             _origStyle |= WS_CAPTION | FrameBits;
@@ -174,8 +176,13 @@ public sealed class GlueWindow
     /// <summary>Kéo cửa sổ về vùng đích nếu lệch. Trả về true nếu vẫn còn lệch / bị throttle.</summary>
     public bool Enforce(RECT panelScreen, bool hostMinimized, bool force)
     {
+        lock (_lock) return EnforceLocked(panelScreen, hostMinimized, force);
+    }
+
+    private bool EnforceLocked(RECT panelScreen, bool hostMinimized, bool force)
+    {
         if (!IsAttached || UserHidden || hostMinimized) return false;
-        if (!IsWindow(Hwnd) || IsIconic(Hwnd)) return false;
+        if (!IsWindow(Hwnd) || PidOf(Hwnd) != Pid || IsIconic(Hwnd)) return false;   // Guard im lặng (gọi rất dày)
         var target = TargetFor(panelScreen);
         var r = Rect(Hwnd);
         var now = DateTime.Now;

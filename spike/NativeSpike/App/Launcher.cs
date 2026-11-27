@@ -72,6 +72,12 @@ public sealed class Launcher
                 if (!plan.Env.TryGetValue(v, out var val) ||
                     !(SpikeRoot.IsUnder(val, dir) || string.Equals(Path.GetFullPath(val), dir, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException($"{v} không nằm dưới thư mục TK");
+        if (acc.Platform != NativePlatform.TelegramDesktop)
+        {
+            if (!ChildEnvironment.HomePairIs(plan.Env, dir)) throw new InvalidOperationException("HOMEDRIVE+HOMEPATH không trỏ về thư mục TK");
+            if (plan.Env.Keys.Any(k => k.StartsWith(ChildEnvironment.OneDrivePrefix, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Môi trường con còn biến OneDrive*");
+        }
 
         Directory.CreateDirectory(dir);
         if (acc.Platform != NativePlatform.TelegramDesktop) ChildEnvironment.EnsureDirectories(dir);
@@ -87,8 +93,13 @@ public sealed class Launcher
         foreach (var kv in plan.Env) psi.Environment[kv.Key] = kv.Value;
 
         int pid;
-        using (var p = Process.Start(psi) ?? throw new InvalidOperationException("Process.Start trả về null")) pid = p.Id;
-        var info = _probe.Get(pid);
+        ProcessInfo? info;
+        using (var p = Process.Start(psi) ?? throw new InvalidOperationException("Process.Start trả về null"))
+        {
+            pid = p.Id;
+            // Đọc thời điểm tạo + exe TRÊN handle của chính Process.Start (không mở lại theo PID).
+            info = WinProcessProbe.Read(p.Handle, pid);
+        }
         if (info?.ExePath == null) throw new InvalidOperationException("Tiến trình thoát ngay khi khởi động");
         new PidRecord(pid, info.CreatedUtc, info.ExePath).WriteAtomic(_root.PidFile(acc));
         _log.Info(acc.Value, "LAUNCH", $"mode={plan.Mode} exe={Path.GetFileName(info.ExePath)} pid={pid} " +

@@ -8,7 +8,10 @@ namespace NativeSpike.Core;
 public static class ChildEnvironment
 {
     public static readonly string[] StripPrefixes = { "ELECTRON", "VSCODE", "NODE_", "CHROME" };
-    public static readonly string[] ProfileVars = { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP" };
+    /// <summary>Biến đường dẫn hồ sơ phải nằm dưới (hoặc bằng) thư mục TK. HOMEDRIVE+HOMEPATH kiểm riêng (ghép lại = thư mục TK).</summary>
+    public static readonly string[] ProfileVars = { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOME" };
+    /// <summary>Tiền tố biến trỏ về thư mục đồng bộ thật (OneDrive, OneDriveConsumer, OneDriveCommercial): gỡ khỏi môi trường Zalo.</summary>
+    public const string OneDrivePrefix = "OneDrive";
 
     public static bool ShouldStrip(string name) =>
         StripPrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
@@ -48,9 +51,23 @@ public static class ChildEnvironment
         d["LOCALAPPDATA"] = LocalDir(profileDir);
         d["TEMP"] = TempDir(profileDir);
         d["TMP"] = TempDir(profileDir);
+        d["HOME"] = profileDir;
+        var drive = Path.GetPathRoot(profileDir)!.TrimEnd('\\');
+        d["HOMEDRIVE"] = drive;
+        d["HOMEPATH"] = profileDir.Substring(drive.Length);
+        foreach (var k in d.Keys.Where(k => k.StartsWith(OneDrivePrefix, StringComparison.OrdinalIgnoreCase)).ToList()) d.Remove(k);
         foreach (var v in ProfileVars)
             if (!SpikeRoot.IsUnder(d[v], spikeRoot)) throw new InvalidOperationException($"{v} nằm ngoài gốc spike");
+        if (!HomePairIs(d, profileDir)) throw new InvalidOperationException("HOMEDRIVE+HOMEPATH không trỏ về thư mục TK");
         return d;
+    }
+
+    /// <summary>HOMEDRIVE + HOMEPATH ghép lại đúng bằng thư mục TK.</summary>
+    public static bool HomePairIs(IReadOnlyDictionary<string, string> env, string profileDir)
+    {
+        if (!env.TryGetValue("HOMEDRIVE", out var hd) || !env.TryGetValue("HOMEPATH", out var hp)) return false;
+        try { return string.Equals(Path.GetFullPath(hd + hp), Path.GetFullPath(profileDir), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
     }
 
     public static void EnsureDirectories(string profileDir)

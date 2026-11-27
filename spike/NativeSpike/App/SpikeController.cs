@@ -31,7 +31,8 @@ public sealed class AccountSlot : INotifyPropertyChanged
     internal DispatcherTimer? Trailing;
     internal (RECT rect, bool visible)? Keep;
     internal bool GlueWanted = true;
-    internal bool Busy;
+    /// <summary>Tuần tự hóa Bật / Đóng êm / Ép tắt của cùng một TK (thao tác thứ hai khi đang bận bị từ chối, ghi BUSY).</summary>
+    internal readonly SemaphoreSlim Op = new(1, 1);
     internal bool Closing;
     internal int Flashes;
 
@@ -65,6 +66,8 @@ public sealed class SpikeController : IDisposable
     public ObservableCollection<AccountSlot> Slots { get; } = new();
     public AccountSlot? Selected { get; private set; }
     public TitleTracker Titles { get; } = new();
+    /// <summary>Theo dõi registry HKCU CHỈ ĐỌC (protocol / Run) trước khi chạy và sau khi đóng mỗi TK.</summary>
+    public RegWatch Reg { get; }
     /// <summary>true (mặc định, như MultiDepLao): dán kèm WS_EX_TOOLWINDOW. false (<c>--no-toolwindow</c>): chỉ owner —
     /// selftest cho thấy khi đó shell vẫn báo HSHELL_FLASH, còn tool window thì không.</summary>
     public static bool UseToolWindow { get; set; } = true;
@@ -85,6 +88,7 @@ public sealed class SpikeController : IDisposable
         Gate = new PidGate(root, WinProcessProbe.Instance);
         Ctl = new ProcessControl(root, Gate, Log);
         Launcher = new Launcher(root, new ZaloInstall(root, log: Log), WinProcessProbe.Instance, Log);
+        Reg = new RegWatch(root.Root);
         _window = window; _panel = panel;
         foreach (var a in accounts) Slots.Add(new AccountSlot(a));
         foreach (var s in Slots)
@@ -100,6 +104,7 @@ public sealed class SpikeController : IDisposable
         _fg = new ForegroundWatcher();
         _fg.Changed += OnForeground;
         Log.Info(null, "START", $"root_is_default={(Environment.GetEnvironmentVariable(SpikeRoot.EnvVar) == null ? "true" : "false")} pid={Environment.ProcessId} fg_hook={(_fg.Ok ? "ok" : "fail")}");
+        Reg.Check(Log, null, "start");
         _tick.Start();
         _mem.Start();
     }
@@ -151,8 +156,7 @@ public sealed class SpikeController : IDisposable
 
     public async Task<bool> StartAsync(AccountSlot s, CancellationToken ct = default)
     {
-        if (s.Busy) return false;
-        s.Busy = true;
+        if (!s.Op.Wait(0)) { Log.Info(s.Acc.Value, "BUSY", "op=start"); return false; }
         try
         {
             var existing = Gate.VerifyAccount(s.Acc);
@@ -172,6 +176,7 @@ public sealed class SpikeController : IDisposable
                 Log.Warn(s.Acc.Value, "NO_ENGINE", null);
                 return false;
             }
+            Reg.Check(Log, s.Acc.Value, "before_launch");
             s.Proc = Launcher.Start(plan);
             s.Tree = new HashSet<uint> { (uint)s.Proc.Pid };
             s.Flashes = 0;
@@ -186,7 +191,7 @@ public sealed class SpikeController : IDisposable
             Debug.WriteLine(ex);
             return false;
         }
-        finally { s.Busy = false; }
+        finally { s.Op.Release(); }
     }
 
     // ------------------------------------------------------------ vòng 1 giây
@@ -272,6 +277,11 @@ public sealed class SpikeController : IDisposable
             };
         }
         s.Watcher.TargetShown += () => { if (s.Glue is { IsAttached: true }) Reconcile(s, null); };
+        s.Watcher.TargetDestroyed += () =>   // cửa sổ chính chết: tìm lại ngay thay vì chờ Tick 1 s
+        {
+            if (_disposed || s.Closing || s.Proc == null) return;
+            try { EnsureWindow(s); } catch (Exception ex) { Log.Error(acc, "DETECT", $"error={ex.GetType().Name}"); }
+        };
         s.Watcher.TargetLocationChanged += () =>
         {
             if (s.Glue is { IsAttached: true, UserHidden: true } pg) { pg.KeepParked(); return; }
@@ -300,7 +310,7 @@ public sealed class SpikeController : IDisposable
         if (!g.Attach(HostHwnd, rect.Value, DesiredHidden(s), keep?.rect, keep?.visible)) return;
         if (g.PendingNudge) ArmTrailing(s);
         var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        t.Tick += (_, _) => { t.Stop(); LogGlue(s, "attach"); };
+        t.Tick += (_, _) => { t.Stop(); if (!_disposed) LogGlue(s, "attach"); };
         t.Start();
     }
 
@@ -424,10 +434,16 @@ public sealed class SpikeController : IDisposable
     /// <summary>Đóng êm: WM_CLOSE (qua chốt PID) khi cửa sổ vẫn đang dán, chờ ≤ timeout. Hết giờ thì trả cửa sổ về nguyên trạng.</summary>
     public async Task<CloseOutcome> CloseGracefulAsync(AccountSlot s, TimeSpan? timeout = null)
     {
-        if (s.Proc == null) { var g0 = Gate.VerifyAccount(s.Acc); if (!g0.Ok) return g0.Gone ? CloseOutcome.AlreadyGone : CloseOutcome.Refused; s.Proc = g0.Process; }
-        s.Closing = true;
+        if (!s.Op.Wait(0)) { Log.Info(s.Acc.Value, "BUSY", "op=close"); return CloseOutcome.Busy; }
         try
         {
+            if (s.Proc == null)
+            {
+                var g0 = Ctl.Verify(s.Acc);   // ghi REFUSE nếu chốt sai
+                if (!g0.Ok) return g0.Gone ? CloseOutcome.AlreadyGone : CloseOutcome.Refused;
+                s.Proc = g0.Process;
+            }
+            s.Closing = true;
             var r = await Ctl.CloseGracefulAsync(s.Acc, timeout ?? TimeSpan.FromSeconds(10));
             if (r is CloseOutcome.Closed or CloseOutcome.AlreadyGone) DropProcess(s, "closed");
             else
@@ -437,21 +453,23 @@ public sealed class SpikeController : IDisposable
             }
             return r;
         }
-        finally { s.Closing = false; }
+        finally { s.Closing = false; s.Op.Release(); }
     }
 
     public async Task<CloseOutcome> ForceKillAsync(AccountSlot s)
     {
+        if (!s.Op.Wait(0)) { Log.Info(s.Acc.Value, "BUSY", "op=force"); return CloseOutcome.Busy; }
         s.Closing = true;
         try
         {
-            s.Glue?.Restore("force");
+            // Chỉ trả cửa sổ về nguyên trạng khi chốt PID qua (không đụng cửa sổ nếu bị từ chối).
+            if (Gate.VerifyAccount(s.Acc).Ok) s.Glue?.Restore("force");
             var r = await Ctl.ForceKillAsync(s.Acc);
             if (r is CloseOutcome.Closed or CloseOutcome.AlreadyGone) DropProcess(s, "killed");
             else s.Status = r == CloseOutcome.Refused ? "Từ chối ép tắt" : "Lỗi ép tắt";
             return r;
         }
-        finally { s.Closing = false; }
+        finally { s.Closing = false; s.Op.Release(); }
     }
 
     private void DropProcess(AccountSlot s, string reason)
@@ -464,6 +482,7 @@ public sealed class SpikeController : IDisposable
         Titles.Reset(s.Acc.Value);
         s.Status = "Tắt"; s.Badge = ""; s.Mem = "";
         Log.Info(s.Acc.Value, "STOPPED", $"reason={reason}");
+        Reg.Check(Log, s.Acc.Value, "after_close");
     }
 
     // ------------------------------------------------------------ gắn/tháo, thư mục

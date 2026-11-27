@@ -33,6 +33,8 @@ public static class Program
             Content = new TextBlock { Text = "NativeSpike Dummy", Margin = new Thickness(24), FontSize = 20 },
         };
         uint cmd = RegisterWindowMessage(CmdMessage);
+        bool ignoreClose = false;
+        w.Closing += (_, e) => { if (ignoreClose) e.Cancel = true; };
         w.SourceInitialized += (_, _) =>
         {
             var src = HwndSource.FromHwnd(new WindowInteropHelper(w).Handle);
@@ -49,6 +51,9 @@ public static class Program
                             break;
                         case 2:
                             w.Title = SecretTitle;
+                            break;
+                        case 3:
+                            ignoreClose = true;   // giả app "thu xuống khay": phớt lờ WM_CLOSE → selftest phải Ép tắt
                             break;
                     }
                 }
@@ -70,7 +75,7 @@ public static class Program
             var sb = new StringBuilder();
             var names = Environment.GetEnvironmentVariables().Keys.Cast<string>().OrderBy(n => n, StringComparer.OrdinalIgnoreCase);
             foreach (var n in names) sb.AppendLine("NAME " + n);
-            foreach (var v in new[] { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP" })
+            foreach (var v in new[] { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOME", "HOMEDRIVE", "HOMEPATH" })
                 sb.AppendLine($"VALUE {v}={Environment.GetEnvironmentVariable(v)}");
             File.WriteAllText(full, sb.ToString(), new UTF8Encoding(false));
         }

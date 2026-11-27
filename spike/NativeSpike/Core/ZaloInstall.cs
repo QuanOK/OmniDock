@@ -87,10 +87,17 @@ public sealed class ZaloInstall
             ct.ThrowIfCancellationRequested();
             var target = Path.Combine(dst, Path.GetRelativePath(src.SourceDir, f.FullName));
             if (!SpikeRoot.IsUnder(target, dst)) throw new InvalidOperationException("Tệp đích ngoài bản sao");
-            File.Copy(f.FullName, target, true);
+            for (int attempt = 1; ; attempt++)   // bản cài gốc có thể đang tự cập nhật / tệp đang bị mở trong tích tắc
+            {
+                try { File.Copy(f.FullName, target, true); break; }
+                catch (IOException) when (attempt < 3) { Thread.Sleep(200 * attempt); }
+            }
             done += f.Length;
             progress?.Report((double)done / total);
         }
+        // ZaloCap.exe sót lại trong bản sao (lần chép cũ): xóa — chỉ trong dst đã kiểm nằm dưới zalo-nocap.
+        foreach (var cap in Directory.EnumerateFiles(dst, CapExeName, SearchOption.AllDirectories).ToList())
+            if (SpikeRoot.IsUnder(cap, dst) && SpikeRoot.IsUnder(dst, _root.ZaloNoCapRoot)) File.Delete(cap);
         File.Delete(Path.Combine(dst, CopyingMarker));
         File.WriteAllText(Path.Combine(dst, CompleteMarker), DateTime.UtcNow.ToString("o"));
         _log?.Info(null, "NOCAP", $"ver={src.VersionText} files={files.Count} mb={total / 1048576.0:F0}");

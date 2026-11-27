@@ -57,9 +57,19 @@ public sealed class SafeLog
     }
 
     /// <summary>native-mem.csv: time,acc,procs,private_mb,ws_mb</summary>
+    private static readonly object CsvLock = new();
+
     public static void AppendMemCsv(string csv, DateTimeOffset t, string acc, int procs, double privateMb, double wsMb)
     {
         try
+        {
+            lock (CsvLock) AppendMemCsvLocked(csv, t, acc, procs, privateMb, wsMb);
+        }
+        catch { /* bỏ qua */ }
+    }
+
+    private static void AppendMemCsvLocked(string csv, DateTimeOffset t, string acc, int procs, double privateMb, double wsMb)
+    {
         {
             Directory.CreateDirectory(Path.GetDirectoryName(csv)!);
             bool header = !File.Exists(csv);
@@ -68,6 +78,5 @@ public sealed class SafeLog
             File.AppendAllText(csv, (header ? "time,acc,procs,private_mb,ws_mb" + Environment.NewLine : "") + line + Environment.NewLine,
                 new UTF8Encoding(false));
         }
-        catch { /* bỏ qua */ }
     }
 }

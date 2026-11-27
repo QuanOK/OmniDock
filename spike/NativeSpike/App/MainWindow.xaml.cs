@@ -32,19 +32,27 @@ public partial class MainWindow : Window
         LocationChanged += (_, _) => Controller.SyncSelected(false);
         SizeChanged += (_, _) => Controller.SyncSelected(false);
         StateChanged += (_, _) => Controller.HostStateChanged();
-        Closed += (_, _) =>
-        {
-            if (_shellHooked) DeregisterShellHookWindow(new WindowInteropHelper(this).Handle);
-            Controller.Dispose();
-        };
+        // Closing: HWND còn sống (ở Closed thì Handle đã = 0) → hủy đăng ký shell hook + gỡ hook WndProc tại đây.
+        Closing += (_, _) => UnhookShell();
+        Closed += (_, _) => { UnhookShell(); Controller.Dispose(); };
     }
+
+    private IntPtr _hwnd;
+    private HwndSource? _source;
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        var h = new WindowInteropHelper(this).Handle;
+        _hwnd = new WindowInteropHelper(this).Handle;
         _shellMsg = RegisterWindowMessage("SHELLHOOK");
-        _shellHooked = RegisterShellHookWindow(h);
-        HwndSource.FromHwnd(h).AddHook(WndProc);
+        _shellHooked = RegisterShellHookWindow(_hwnd);
+        _source = HwndSource.FromHwnd(_hwnd);
+        _source.AddHook(WndProc);
+    }
+
+    private void UnhookShell()
+    {
+        if (_shellHooked && _hwnd != IntPtr.Zero) { DeregisterShellHookWindow(_hwnd); _shellHooked = false; }
+        if (_source != null) { _source.RemoveHook(WndProc); _source = null; }
     }
 
     public bool ShellHooked => _shellHooked;

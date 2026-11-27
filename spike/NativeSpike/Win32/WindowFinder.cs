@@ -33,8 +33,10 @@ public static class WindowFinder
             if (PidOf(h) != mainPid || ClassOf(h) != ChromeClass) return true;
             long st = Style(h);
             bool framed = (st & WS_CAPTION) == WS_CAPTION;
-            bool strippedByUs = !framed && (ExStyle(h) & WS_EX_TOOLWINDOW) != 0 && (ExStyle(h) & WS_EX_TOPMOST) == 0
-                                && (GetWindow(h, GW_OWNER) != IntPtr.Zero || (minW > 0 && minH > 0));
+            // Đã bị ta gỡ khung: không caption + (tool window hoặc có owner). Không bắt buộc tool window (chế độ --no-toolwindow).
+            bool hasOwner = GetWindow(h, GW_OWNER) != IntPtr.Zero;
+            bool strippedByUs = !framed && (ExStyle(h) & WS_EX_TOPMOST) == 0
+                                && (hasOwner || ((ExStyle(h) & WS_EX_TOOLWINDOW) != 0 && minW > 0 && minH > 0));
             bool zaloFrameless = !framed && (st & WS_THICKFRAME) != 0
                                  && (ExStyle(h) & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST)) == 0 && minW > 0 && minH > 0;
             if (!framed && !strippedByUs && !zaloFrameless) return true;
@@ -57,7 +59,7 @@ public static class WindowFinder
             if (!pids.Contains(PidOf(h)) || !IsWindowVisible(h) || !classOk(ClassOf(h))) return true;
             long st = Style(h), ex = ExStyle(h);
             bool owned = GetWindow(h, GW_OWNER) != IntPtr.Zero;
-            bool strippedByUs = (ex & WS_EX_TOOLWINDOW) != 0 && owned && (st & WS_CAPTION) != WS_CAPTION;
+            bool strippedByUs = owned && (st & WS_CAPTION) != WS_CAPTION;   // không bắt buộc tool window (--no-toolwindow)
             if ((ex & WS_EX_TOPMOST) != 0) return true;
             if ((ex & WS_EX_TOOLWINDOW) != 0 && !strippedByUs) return true;
             if (requireFrame && (st & WS_CAPTION) != WS_CAPTION && !strippedByUs) return true;

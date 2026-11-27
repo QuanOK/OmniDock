@@ -21,7 +21,10 @@ public static class TelegramArgs
     public static bool IsSafe(IReadOnlyList<string> args, string spikeRoot)
     {
         int i = -1;
-        for (int k = 0; k < args.Count; k++) if (args[k] == "-workdir") { if (i >= 0) return false; i = k; }
-        return i >= 0 && i + 1 < args.Count && SpikeRoot.IsUnder(args[i + 1], spikeRoot) && args.Contains("-noupdate");
+        for (int k = 0; k < args.Count; k++)
+            if (string.Equals(args[k], "-workdir", StringComparison.OrdinalIgnoreCase)) { if (i >= 0) return false; i = k; }
+        return i >= 0 && i + 1 < args.Count && SpikeRoot.IsUnder(args[i + 1], spikeRoot)
+            && !SpikeRoot.IsUnder(args[i + 1], Path.Combine(spikeRoot, "engines"))
+            && args.Contains("-noupdate", StringComparer.OrdinalIgnoreCase);
     }
 }
