@@ -14,3 +14,9 @@ Mỗi dòng một lần giao. Bên: A = subagent Claude, B = bot Gemini.
 | 2026-11-27 | Đánh giá model | Soát chéo benchmark (độc lập, khác hãng) | A general-purpose | haiku / medium | 0 | | XONG: 20 nguồn, phân biệt rõ vendor/thứ cấp; chờ đối chiếu |
 | 2026-11-27 | Đánh giá model | Đối chiếu số liệu AA + Antigravity (8 URL) | A web-fetch ×2 | mặc định | 0 | | ĐẠT (91k token) |
 | 2026-11-27 | Đánh giá model | Thử Claude qua agy (xác định bể quota) | B (thủ công) | claude-sonnet-5-5-low | 0 | | Bể Google "Claude and GPT" 100→99% |
+| 2026-11-27 | GĐ0 | S0-A WebSpike (WPF + N WebView2, udf/profile, selftest) | B lap-trinh | gemini-4-neon-high | 0 | | Xong 11m12s, 161k token; build 0 lỗi, 83 test, selftest 2 chế độ qua; soát chéo: CHƯA ĐẠT (1 chặn: ext= lộ tên file) |
+| 2026-11-27 | GĐ0 | S0-C checklist test tay | B tro-ly | gemini-4-hydrogen-medium | 0 | | Xong 1m01s, 48k token; 136 dòng, đủ 6 phần; Orchestrator chỉnh lại theo UI thật |
+| 2026-11-27 | GĐ0 | S0-B NativeSpike (Zalo nocap ×2, Telegram portable, dán, chốt PID, selftest, smoke) | A general-purpose (vai win32-engineer) | opus / high | 0 | | Xong 28m, 298k token subagent; 80 test, selftest 40/40, smoke Zalo ×2 đạt, tiến trình thật 57 = 57. Tác dụng phụ: ghi đè HKCU zalo:// (đã khôi phục với sự đồng ý). Tự báo lỡ đọc dấu thời gian thư mục ZaloData |
+| 2026-11-27 | GĐ0 | S0-D soát S0-B | B kiem-tra-ma | gemini-4-neon-medium | 0 | | ĐẠT (0 chặn, 8 nên sửa, 7 vặt), 6m12s, 148k token; lỗi cụ thể, có tệp:dòng, đúng |
+| 2026-11-27 | GĐ0 | S0-D soát S0-A (lần đầu kiem-tra-claude) | B kiem-tra-claude | claude-opus-5-5-high (agy) | 0 | | CHƯA ĐẠT (1 chặn, 9 nên sửa, 12 vặt), 7m36s, 209k token; chất lượng cao (bắt lỗi rò tên file mà selftest bỏ sót). Tốn: bể Claude-GPT 5h 99→48%, tuần 99→61% |
+| 2026-11-27 | GĐ0 | S0-A vòng sửa 1 | B lap-trinh | gemini-4-neon-high | 1 | | ĐẠT (Orchestrator tự kiểm, không soát lại bằng kiem-tra-claude vì quota): 17m21s, 284k token; 164 test, selftest gốc mới mỗi lần |

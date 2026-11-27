@@ -45,6 +45,17 @@ Thử nghiệm sau: `gemini-pro-orchestrator-neon` (Neon lập kế hoạch + Hy
 Ghi chú cấu hình: sửa trường `model` của bot trong `D:\Projects\BotWorker\team.json`, chỉ phòng `omnidock`.
 Sau khi sửa team.json: `python D:\Projects\BotWorker\start_team.py init --dept omnidock --force` để tạo lại GEMINI.md.
 
+## Bẫy công cụ Agent (2026-11-27)
+- Agent mới trong `.claude/agents/` chỉ nạp khi khởi động phiên. Trong phiên tạo agent: dùng `general-purpose` +
+  `model`/`effort` tương ứng, câu đầu prompt bảo đọc `.claude/agents/<tên>.md` và làm đúng vai trò đó.
+- `isolation: "worktree"` bị từ chối trên repo này (so `d:\Projects` với `D:/Projects`, khác hoa/thường ổ đĩa). Thay bằng
+  worktree tự tạo: `git worktree add -b bot/<tên> D:/Projects/OmniDock-wt/<tên> master`, prompt ghi rõ thư mục làm việc.
+
 ## Quota khi dùng model Claude qua agy
+2026-11-27, lần đầu chạy `kiem-tra-claude` (claude-opus-5-5-high) qua `giao_viec.py`: dòng đầu ket-qua đọc đúng thời gian,
+token (208.552) và quota trước/sau; báo cáo đúng định dạng. Chi phí rất cao: **một lượt soát 7,5 phút ăn 51% bể
+"Claude and GPT models" 5 giờ và 38% bể tuần** (Gemini neon-medium soát việc tương đương: ~3% bể Gemini 5 giờ).
+→ Chỉ dùng kiem-tra-claude cho lượt soát đầu của mã Gemini rủi ro cao; soát lại vòng sửa do Orchestrator tự làm
+(hoặc kiem-tra-ma). Tối đa ~2 lượt opus-high qua agy mỗi tuần.
 2026-11-27: `claude-sonnet-5-5-low` qua agy trừ vào bể **"Claude and GPT models" của Google AI Pro**
 (5 giờ: 100% → 99%), không trừ gói Claude. Chỉ có cho gói AI Pro không phải bản dùng thử; effort tối đa qua agy là high.

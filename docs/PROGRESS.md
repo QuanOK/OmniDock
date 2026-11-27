@@ -1,7 +1,27 @@
 # PROGRESS OmniDock
 
-## Giai đoạn hiện tại: Kế hoạch ĐÃ DUYỆT (2026-11-27, thêm WhatsApp vào spike, Telegram Native dùng bản portable).
-Đã đánh giá lại model (`docs/MODEL-EVAL.md`) và chỉnh đội; chờ người dùng xem rồi bắt đầu Giai đoạn 0.
+## Giai đoạn hiện tại: Giai đoạn 0 (spike) ĐANG CHẠY từ 2026-11-27.
+- Spec chung `docs/S0-SPEC.md`; skill `de-bai-gemini`, `an-toan-tien-trinh`; agent `win32-engineer` (opus/high).
+- S0-A WebSpike: ĐẠT sau vòng sửa 1 (nhánh `bot/lap-trinh` 0e2ad5e; 164 test, selftest udf/profile qua).
+- S0-B NativeSpike: soát ĐẠT; đang vòng sửa 1 + REGWATCH + smoke Telegram (nhánh `bot/win32-engineer`).
+- S0-C checklist: xong → `docs/CHECKLIST-S0.md` (Orchestrator chỉnh theo UI thật).
+- Telegram portable 7.4.7 tải từ telegram.org (td.telegram.org, SHA-256 4E3B268E…2230), Authenticode Telegram FZ-LLC hợp lệ,
+  ở `%LOCALAPPDATA%\OmniDock-Spike\engines\telegram\`.
+- Sự cố: bản sao Zalo nocap ghi đè `HKCU\Software\Classes\zalo\shell\open\command` → đã khôi phục (người dùng đồng ý).
+  Người dùng cho phép trong GĐ0: chụp + khôi phục khóa zalo/tg/tonsite/TelegramDesktop (HKCU) quanh mỗi lượt chạy spike native.
+  Bản chụp: scratchpad phiên 2026-11-27 `reg-before\*.reg`.
+- Đã xóa `smoke/` trong worktree lap-trinh (người dùng đồng ý).
+
+## Ước lượng quota GĐ0 (2026-11-27, trước fan-out: Gemini 5h 100% / tuần 94%; Claude-GPT qua agy 5h 99% / tuần 99%)
+| Việc | Bên | Model | Ước lượng |
+|---|---|---|---|
+| S0-A WebSpike (+ ≤ 2 vòng sửa) | B lap-trinh | neon-high | Gemini 5h 20–40% |
+| S0-C checklist | B tro-ly | hydrogen-medium | Gemini 5h ~2–4% |
+| S0-D soát S0-B | B kiem-tra-ma | neon-medium | Gemini 5h ~5–10% |
+| S0-D soát S0-A | B kiem-tra-claude | claude-opus-5-5-high (agy) | Claude-GPT 5h ~10–25% (lần đầu, chưa có số liệu) |
+| S0-B NativeSpike (+ ≤ 1 vòng sửa) | A | opus/high | gói Claude: cao (một việc dài, có chạy thử thật) |
+| Orchestrator | | opus | vừa |
+Tổng Gemini GĐ0 ≈ 30–55% của một cửa sổ 5 giờ (≈ 5–10% tuần).
 
 ## Xong
 - 2026-11-23 Cấu hình phòng `omnidock` (BotWorker): lap-trinh đổi codex → gemini-4-neon-high (worktree),
