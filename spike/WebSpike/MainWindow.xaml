@@ -1,0 +1,94 @@
+<Window x:Class="WebSpike.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="OmniDock WebSpike (S0-A)"
+        Width="1280" Height="800"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel>
+        <!-- Thanh trên -->
+        <Border DockPanel.Dock="Top" Background="#F3F4F6" BorderBrush="#D1D5DB" BorderThickness="0,0,0,1" Padding="8">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock x:Name="ModeText" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Button Content="Bật tất cả" Click="OnStartAllClick" Padding="10,4" Margin="0,0,6,0" />
+                <Button Content="Đo RAM" Click="OnMeasureRamClick" Padding="10,4" Margin="0,0,6,0" />
+                <Button Content="Mở thư mục log" Click="OnOpenLogsClick" Padding="10,4" Margin="0,0,12,0" />
+                <CheckBox x:Name="AutoLowMemCheck" Content="Tự giảm RAM khi ẩn" VerticalAlignment="Center"
+                          Checked="OnAutoLowMemChanged" Unchecked="OnAutoLowMemChanged" Margin="0,0,16,0" />
+                <TextBlock x:Name="TotalRamText" VerticalAlignment="Center" Foreground="#374151" Text="Tổng RAM: -" />
+            </WrapPanel>
+        </Border>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290" MinWidth="220" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Cột trái: 10 tài khoản -->
+            <ListBox x:Name="AccountList"
+                     Grid.Column="0"
+                     SelectionChanged="OnAccountSelectionChanged"
+                     BorderThickness="0,0,1,0"
+                     BorderBrush="#D1D5DB"
+                     HorizontalContentAlignment="Stretch">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Padding="6,5" BorderBrush="#E5E7EB" BorderThickness="0,0,0,1">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" FontWeight="SemiBold">
+                                    <Run Text="{Binding Id, Mode=OneWay}" />
+                                    <Run Text=" (" Foreground="#6B7280" />
+                                    <Run Text="{Binding Platform, Mode=OneWay}" Foreground="#6B7280" />
+                                    <Run Text=")" Foreground="#6B7280" />
+                                </TextBlock>
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding BadgeLabel, Mode=OneWay}"
+                                           FontWeight="Bold" Foreground="#DC2626" Margin="6,0,0,0" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding StateLabel, Mode=OneWay}"
+                                           FontSize="11" Foreground="#4B5563" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding RamLabel, Mode=OneWay}"
+                                           FontSize="11" Foreground="#4B5563" Margin="6,0,0,0" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="#E5E7EB" />
+
+            <!-- Vùng phải: điều khiển TK đang chọn + vùng WebView2 -->
+            <DockPanel Grid.Column="2">
+                <Border DockPanel.Dock="Top" Background="#FAFAFA" BorderBrush="#D1D5DB" BorderThickness="0,0,0,1" Padding="8">
+                    <WrapPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="SelectedAccountText" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0" Text="Chọn một tài khoản" />
+                        <Button x:Name="BtnStart" Content="Bật" Click="OnStartClick" Padding="10,4" Margin="0,0,6,0" />
+                        <Button x:Name="BtnStop" Content="Tắt" Click="OnStopClick" Padding="10,4" Margin="0,0,6,0" />
+                        <Button x:Name="BtnSuspend" Content="Ngủ" Click="OnSuspendClick" Padding="10,4" Margin="0,0,6,0" />
+                        <Button x:Name="BtnResume" Content="Thức" Click="OnResumeClick" Padding="10,4" Margin="0,0,6,0" />
+                        <ToggleButton x:Name="BtnLowMem" Content="Bộ nhớ thấp" Click="OnLowMemToggleClick" Padding="10,4" Margin="0,0,6,0" />
+                        <Button x:Name="BtnReload" Content="Tải lại" Click="OnReloadClick" Padding="10,4" Margin="0,0,6,0" />
+                        <Button x:Name="BtnOpenDownload" Content="Mở thư mục tải về" Click="OnOpenDownloadClick" Padding="10,4" />
+                    </WrapPanel>
+                </Border>
+
+                <Grid x:Name="WebHostPanel" Background="#FFFFFF">
+                    <TextBlock x:Name="EmptyHintText"
+                               Text="Chọn tài khoản bên trái và bấm 'Bật' để khởi tạo WebView2 cô lập."
+                               Foreground="#6B7280"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>
