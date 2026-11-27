@@ -1,0 +1,48 @@
+# Điều phối OmniDock
+
+Orchestrator: Claude Opus 5.5 (phiên chính). Đề bài gốc: `PROMPT_omnidock.md`.
+Nguyên tắc: lập kế hoạch xong mới fan-out, tối đa 3 việc song song (A + B), soát chéo hãng
+(Claude viết → `kiem-tra-ma` soát; Gemini viết → `kiem-tra-claude` soát, Orchestrator kiểm lại + build/test).
+Số liệu làm căn cứ: `docs/MODEL-EVAL.md` (bản 2026-11-27). Dữ liệu thực tế trong DELEGATION-LOG được ưu tiên.
+
+## A. Subagent Claude (công cụ Agent, quota gói Claude)
+| Model / effort | Dùng cho |
+|---|---|
+| haiku / low | Tìm file/code, grep, rà checklist trong phiên |
+| haiku / medium | Tóm tắt log/tài liệu cho quyết định ngay (không viết code) |
+| sonnet / high | Sửa nhanh cần ngữ cảnh phiên, việc code nhỏ (AA 41, rẻ) |
+| opus / high | Code rủi ro cao: Win32, tiến trình, nhúng cửa sổ, an toàn dữ liệu (AA 52, rẻ và mạnh hơn sonnet/xhigh) |
+| opus / xhigh | Kiến trúc/review thiết kế (ít, quan trọng); leo thang code; debug khó |
+| max, fable, sonnet/xhigh | Không dùng (max +1 điểm, +66% chi phí; sonnet/xhigh thua opus/high) |
+Phần rủi ro cao về tiến trình giữ ở A vì bot Gemini chạy `--dangerously-skip-permissions`.
+
+## B. Bot thợ (BotWorker, phòng `omnidock`, quota Google AI Pro)
+Chạy: `python D:\Projects\BotWorker\giao_viec.py chay --dept omnidock <bot...>` (nền).
+Đề bài: `.doi-bot/_chung/nhiem-vu/<bot>.md`; kết quả: `.doi-bot/_chung/ket-qua/<bot>.md`;
+nhật ký: `.doi-bot/_chung/nhat-ky/<bot>.log`. Bot lập trình làm ở `D:\Projects\OmniDock-wt\<bot>`
+(nhánh `bot/<bot>`, không commit). Mỗi đề bài phải chép lại ràng buộc cứng.
+Hai bể quota tách nhau: "Gemini Models" (Neon/Carbon/Hydrogen dùng chung) và "Claude and GPT models".
+Xem: `MSYS_NO_PATHCONV=1 "$HOME/.gemini/bin/agy.exe" -p "/usage"`. Chỉ dùng Gemini 4 trở lên.
+
+Thang leo thang (B → A): hydrogen-high → neon-medium → neon-high → neon-xhigh → opus/high (A) → opus/xhigh (A).
+Carbon: không dùng mặc định (Neon high cùng điểm, rẻ bằng nửa). Argon, 3.8 Flash, GPT-OSS: bị gỡ 30/11/2026.
+Thử nghiệm sau: `gemini-pro-orchestrator-neon` (Neon lập kế hoạch + Hydrogen thực thi) cho việc code dài.
+
+## Bảng đăng ký
+| Loại | Tên | Model / effort | Vai trò | Ngày |
+|---|---|---|---|---|
+| Bot B | lap-trinh | gemini-4-neon-high (worktree) | Code việc độc lập spec rõ: provider Web, UI, test, build | 2026-11-23 (đổi từ codex gpt-6-luna) |
+| Bot B | kiem-tra-ma | gemini-4-neon-medium | Soát diff code do Claude viết, chấm ĐẠT/CHƯA ĐẠT | 2026-11-23 |
+| Bot B | kiem-tra-claude | claude-opus-5-5-high (qua agy) | Soát chéo hãng code do Gemini viết; bể Claude của Google | 2026-11-27 (mới) |
+| Bot B | nghien-cuu | gemini-4-neon-medium | Nghiên cứu tài liệu công khai, bắt buộc URL nguồn | 2026-11-27 (đổi từ hydrogen-high) |
+| Bot B | nghien-cuu-2 | gemini-4-hydrogen-high | Ý kiến thứ hai, khác model với nghien-cuu | 2026-11-27 (đổi từ carbon-high sau thử nghiệm) |
+| Bot B | tro-ly | gemini-4-hydrogen-medium | Việc khối lượng lớn, đơn giản (tóm tắt, định dạng) | 2026-11-23 |
+| Agent A | (chưa có) | | | |
+| Skill | (chưa có) | | | |
+
+Ghi chú cấu hình: sửa trường `model` của bot trong `D:\Projects\BotWorker\team.json`, chỉ phòng `omnidock`.
+Sau khi sửa team.json: `python D:\Projects\BotWorker\start_team.py init --dept omnidock --force` để tạo lại GEMINI.md.
+
+## Quota khi dùng model Claude qua agy
+2026-11-27: `claude-sonnet-5-5-low` qua agy trừ vào bể **"Claude and GPT models" của Google AI Pro**
+(5 giờ: 100% → 99%), không trừ gói Claude. Chỉ có cho gói AI Pro không phải bản dùng thử; effort tối đa qua agy là high.

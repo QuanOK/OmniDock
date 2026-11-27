@@ -1,0 +1,16 @@
+# Tệp tạm của bot (BotWorker)
+.doi-bot/_chung/nhat-ky/
+.doi-bot/_chung/trang-thai.json
+# Bản cũ thời Codex, trùng GEMINI.md
+.doi-bot/*/AGENTS.md
+
+# Build .NET
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+
+# Claude Code: worktree tạm của subagent, cấu hình máy
+.claude/worktrees/
+.claude/settings.local.json
