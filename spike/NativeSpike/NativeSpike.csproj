@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- S0-B NativeSpike: WPF .NET 10 + Win32 interop. Lõi thuần ở Core\ (test xUnit biên dịch lại các tệp đó). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <StartupObject>NativeSpike.App.Program</StartupObject>
+    <RootNamespace>NativeSpike</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- App giả cho selftest: chép kết quả build vào thư mục Dummy\ cạnh NativeSpike.exe (selftest chép tiếp vào <gốc tạm>\engines\dummy). -->
+    <ProjectReference Include="..\NativeSpike.Dummy\NativeSpike.Dummy.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="CopyDummy" AfterTargets="Build">
+    <PropertyGroup>
+      <DummyOut>$(MSBuildProjectDirectory)\..\NativeSpike.Dummy\bin\$(Configuration)\$(TargetFramework)\</DummyOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <DummyFiles Include="$(DummyOut)NativeSpike.Dummy.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DummyFiles)" DestinationFolder="$(OutDir)Dummy\" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+</Project>
