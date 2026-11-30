@@ -81,11 +81,23 @@ Telegram, WhatsApp chỉ có 1 TK test → "2 TK đồng thời" kiểm bằng s
 | Teams | Web udf | OK; không dính SSO Windows | tiêu đề `(N) … \| Teams` | 0 | OK | OK (hỏi quyền: host `teams.cloud.microsoft` chưa trong danh sách) | OK | 830–1215 MB | **GO**, thêm `cloud.microsoft` |
 | Telegram | Web K / A udf | OK | tiêu đề `N Telegram` / `N,NNN Telegram` (parser spike chưa đọc), favicon `data:` | 0 | OK | ghi âm OK | OK | 650–920 MB | **GO**, sửa parser |
 | WhatsApp | Web udf | OK | tiêu đề `(N) WhatsApp` | 0 | chưa thử | ghi âm OK | OK | 570–970 MB | **GO** (spike phụ) |
-| Zalo | PC native | smoke: 2 bản song song, dán khớp | chờ | | chờ | chờ | chờ | ~800 MB | chờ test tay |
-| Telegram | Desktop native | smoke: 2 bản song song, -workdir riêng | chờ | | chờ | chờ | chờ | ~310 MB | chờ test tay |
+| Zalo | PC native (nocap) | OK (2 TK khác nhau) | tiêu đề nhấp nháy `a - a` khi có tin, không số; FLASH chỉ lúc khởi động | – | **Lỗi: hộp Save As mở Downloads thật** | gọi OK (`zalopc-1`) | chưa thử | 880–1025 MB | **GO có điều kiện**: gõ tiếng Việt + thư mục tải về |
+| Telegram | Desktop native (portable) | OK (slot 2 trang đăng nhập trống) | tiêu đề `Telegram (N)` có số | – | chưa thử | ghi âm OK | chưa thử | 440–490 MB | **GO có điều kiện**: gõ tiếng Việt |
 
 Phát hiện chung (Web):
 - `NotificationReceived` = 0 trên mọi trang thật dù đã cho phép Notifications (selftest với `new Notification` thì đạt).
   Suy đoán: trang dùng thông báo qua service worker, WebView2 không chuyển qua sự kiện này. → "Có tin mới" phải suy từ badge tăng.
 - RAM chế độ udf: 10 TK ≈ 9,1 GB tổng (WebSpike hiển thị). Cần đo chế độ profile trước khi chốt mặc định.
 - Chưa kiểm: Thức sau Ngủ trên trang thật, chia sẻ màn hình, Bộ nhớ thấp.
+
+Phát hiện chung (Native, test tay 2026-11-30 + smoke):
+- **Gõ tiếng Việt (Unikey) không ra dấu ở cả Zalo PC và Telegram khi dán.** Focus đúng (log `FOCUS fg=account main=true`).
+  Giả thuyết chưa kiểm: Unikey nhớ chế độ V/E theo từng exe, hai exe mới (bản sao nocap, portable) mặc định E; hoặc cách
+  dán (owner + WS_EX_TOOLWINDOW). Kiểm ở đầu GĐ3: thử Ctrl+Shift trong cửa sổ, thử khi Tháo, thử `--no-toolwindow`,
+  thử bộ gõ Windows. MultiDepLao chọn cách dán owner (không SetParent) chính vì giữ được focus/IME với Zalo PC → nghiêng về giả thuyết 1 (chưa kiểm).
+- Tải file Zalo PC: Windows lấy thư mục Downloads theo Known Folder (registry), không theo biến môi trường của spike →
+  file có thể rơi vào Downloads thật. Không ép được mà không can thiệp Zalo → hướng dẫn đặt thư mục lưu trong cài đặt Zalo từng TK.
+- Zalo nocap + Telegram portable ghi đè protocol HKCU (`zalo`, `tg`, `tonsite`) mỗi lần khởi động; MultiDepLao cũng vậy.
+- Đóng cửa sổ host không đóng app native: TK chạy ngầm, tách khỏi host → bản thật phải đóng êm/hỏi khi thoát và gắn lại theo od.pid khi mở.
+- Zalo Đóng êm (WM_CLOSE) chỉ thu xuống khay → cần Ép tắt có chốt PID.
+- Zalo tự đổi window style sau khi dán; spike phát hiện và dán lại được.

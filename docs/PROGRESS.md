@@ -1,19 +1,14 @@
 # PROGRESS OmniDock
 
-## Giai đoạn hiện tại: Giai đoạn 0 (spike) ĐANG CHẠY từ 2026-11-27.
-- Spec chung `docs/S0-SPEC.md`; skill `de-bai-gemini`, `an-toan-tien-trinh`; agent `win32-engineer` (opus/high).
-- S0-A WebSpike: ĐẠT sau vòng sửa 1 (nhánh `bot/lap-trinh` 0e2ad5e; 164 test, selftest udf/profile qua).
-- S0-B NativeSpike: ĐẠT sau vòng sửa 1 (111 test, selftest 50/50, smoke Zalo ×2 + Telegram ×2 song song).
-- 2026-11-28: gộp `bot/lap-trinh` + `bot/win32-engineer` vào master; build/test/selftest lại trên master: xanh.
-- Đang chờ: người dùng chạy `docs/CHECKLIST-S0.md` (S0-E). Sau đó: SPIKE §4, PROVIDERS.md, LIMITATIONS.md.
-- 2026-11-28: Zalo thật không chạy lúc smoke vòng 1 là do người dùng tự tắt (đã xác nhận), không do spike.
-- S0-C checklist: xong → `docs/CHECKLIST-S0.md` (Orchestrator chỉnh theo UI thật).
-- Telegram portable 7.4.7 tải từ telegram.org (td.telegram.org, SHA-256 4E3B268E…2230), Authenticode Telegram FZ-LLC hợp lệ,
-  ở `%LOCALAPPDATA%\OmniDock-Spike\engines\telegram\`.
-- Sự cố: bản sao Zalo nocap ghi đè `HKCU\Software\Classes\zalo\shell\open\command` → đã khôi phục (người dùng đồng ý).
-  Người dùng cho phép trong GĐ0: chụp + khôi phục khóa zalo/tg/tonsite/TelegramDesktop (HKCU) quanh mỗi lượt chạy spike native.
-  Bản chụp: scratchpad phiên 2026-11-27 `reg-before\*.reg`.
-- Đã xóa `smoke/` trong worktree lap-trinh (người dùng đồng ý).
+## Giai đoạn hiện tại: Giai đoạn 0 XONG (2026-11-30), chờ người dùng duyệt báo cáo để sang Giai đoạn 1.
+- Kết quả: `docs/SPIKE.md` §4 (go/no-go), `docs/PROVIDERS.md`, `docs/LIMITATIONS.md`, checklist `docs/CHECKLIST-S0.md`.
+- Web ×5: GO (Teams thêm host `cloud.microsoft`; Telegram sửa parser tiêu đề). Native ×2: GO có điều kiện (gõ tiếng Việt
+  Unikey khi dán chưa ra dấu, đang điều tra; Zalo PC tải file vào Downloads thật).
+- Mã spike đã gộp master (`spike/`): WebSpike 164 test, NativeSpike 111 test, selftest xanh.
+- Chưa kiểm: chế độ profile của WebView2 (RAM), chia sẻ màn hình, 2 TK khác nhau cho Messenger/Teams/Telegram/WhatsApp
+  (người dùng chỉ có 1 TK test), tháo cửa sổ khi gõ tiếng Việt.
+- Registry: mọi khóa protocol đã khôi phục, khớp bản chụp (2026-11-30 20:3x). Không còn tiến trình spike.
+- Người dùng tự tắt Zalo thật trong lúc spike (đã xác nhận), không do spike.
 
 ## Ước lượng quota GĐ0 (2026-11-27, trước fan-out: Gemini 5h 100% / tuần 94%; Claude-GPT qua agy 5h 99% / tuần 99%)
 | Việc | Bên | Model | Ước lượng |
@@ -50,3 +45,8 @@ Tổng Gemini GĐ0 ≈ 30–55% của một cửa sổ 5 giờ (≈ 5–10% tu�
 ## Ngân sách quota đã dùng (Bước 1)
 - Google (Gemini): 2 lượt, ~249k token (nghien-cuu 219k, lap-trinh 29,5k).
 - Claude subagent: haiku ~134k token (2 lượt), web-fetch ~90k token (2 lượt), cộng phần Orchestrator.
+
+## Quota thực dùng GĐ0 (2026-11-27 → 30)
+- Gemini: 7 lượt bot (lap-trinh ×2, tro-ly, kiem-tra-ma, kiem-tra-claude tính bể khác) ≈ 15% bể 5 giờ, 4% bể tuần (94→90%).
+- Claude qua agy (bể Google "Claude and GPT"): 1 lượt opus-high soát = 51% bể 5 giờ, 38% bể tuần (99→61%).
+- Claude subagent: opus/high 2 lượt S0-B ≈ 700k token; Orchestrator: phần còn lại.

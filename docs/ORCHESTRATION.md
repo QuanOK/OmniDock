@@ -59,3 +59,13 @@ token (208.552) và quota trước/sau; báo cáo đúng định dạng. Chi ph�
 (hoặc kiem-tra-ma). Tối đa ~2 lượt opus-high qua agy mỗi tuần.
 2026-11-27: `claude-sonnet-5-5-low` qua agy trừ vào bể **"Claude and GPT models" của Google AI Pro**
 (5 giờ: 100% → 99%), không trừ gói Claude. Chỉ có cho gói AI Pro không phải bản dùng thử; effort tối đa qua agy là high.
+
+## Đề xuất chỉnh định tuyến sau GĐ0 (2026-11-30, từ DELEGATION-LOG)
+- Giữ lap-trinh = neon-high cho code spec rõ: vòng 0 tốt (11 phút, ~8% bể 5h), nhưng sót 1 lỗi rò dữ liệu → soát chéo bắt buộc.
+- Giữ kiem-tra-ma = neon-medium: lỗi cụ thể, đúng, rẻ (~3% bể 5h). Dùng làm người soát mặc định cho MỌI vòng.
+- kiem-tra-claude (opus-high qua agy): chất lượng cao nhất nhưng 51% bể 5h/38% tuần mỗi lượt → chỉ lượt soát đầu của mã
+  Gemini có rủi ro dữ liệu/tiến trình; thử `claude-sonnet-5-5-high` qua agy ở GĐ1 để đo chi phí/chất lượng.
+- Subagent opus/high cho Win32/tiến trình: 0 lỗi chặn, tự phát hiện tác dụng phụ registry → giữ; vòng sửa qua SendMessage
+  (giữ ngữ cảnh) thay vì agent mới.
+- tro-ly hydrogen-medium: đủ cho nháp checklist (1 phút), Orchestrator phải chỉnh theo UI thật → đưa tên nút/flag vào đề bài.
+- Orchestrator tự soát lại vòng sửa (diff nhỏ) + build/test/selftest; không trả lại bot soát nếu không có thay đổi rủi ro mới.
