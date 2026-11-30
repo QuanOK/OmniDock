@@ -1,6 +1,10 @@
 # PROGRESS OmniDock
 
-## Giai đoạn hiện tại: Giai đoạn 0 XONG (2026-11-30), chờ người dùng duyệt báo cáo để sang Giai đoạn 1.
+## Giai đoạn hiện tại: Giai đoạn 0 XONG (2026-11-30). Người dùng: giai đoạn tiếp theo bắt đầu ở session mới.
+Lưu ý cho session mới: người dùng nói "giai đoạn 2", trong khi PLAN xếp GĐ1 (lõi + IPlatformProvider/IAccountSession) trước
+GĐ2 (provider Web). Hỏi lại người dùng: làm GĐ1 trước, hay gộp GĐ1 vào đầu GĐ2. Việc mở đầu đã biết: đo chế độ profile
+WebView2 (RAM); sửa Teams host `cloud.microsoft`, parser tiêu đề Telegram; điều tra gõ tiếng Việt Native (đầu GĐ3).
+Agent `win32-engineer` dùng trực tiếp được từ session mới.
 - Kết quả: `docs/SPIKE.md` §4 (go/no-go), `docs/PROVIDERS.md`, `docs/LIMITATIONS.md`, checklist `docs/CHECKLIST-S0.md`.
 - Web ×5: GO (Teams thêm host `cloud.microsoft`; Telegram sửa parser tiêu đề). Native ×2: GO có điều kiện (gõ tiếng Việt
   Unikey khi dán chưa ra dấu, đang điều tra; Zalo PC tải file vào Downloads thật).
