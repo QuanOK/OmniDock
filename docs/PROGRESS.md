@@ -8,7 +8,7 @@ Agent `win32-engineer` dùng trực tiếp được từ session mới.
 - Kết quả: `docs/SPIKE.md` §4 (go/no-go), `docs/PROVIDERS.md`, `docs/LIMITATIONS.md`, checklist `docs/CHECKLIST-S0.md`.
 - Web ×5: GO (Teams thêm host `cloud.microsoft`; Telegram sửa parser tiêu đề). Native ×2: GO có điều kiện (gõ tiếng Việt
   Unikey khi dán chưa ra dấu, đang điều tra; Zalo PC tải file vào Downloads thật).
-- Mã spike đã gộp master (`spike/`): WebSpike 164 test, NativeSpike 111 test, selftest xanh.
+- Mã spike đã gộp main (`spike/`): WebSpike 164 test, NativeSpike 111 test, selftest xanh.
 - Chưa kiểm: chế độ profile của WebView2 (RAM), chia sẻ màn hình, 2 TK khác nhau cho Messenger/Teams/Telegram/WhatsApp
   (người dùng chỉ có 1 TK test), tháo cửa sổ khi gõ tiếng Việt.
 - Registry: mọi khóa protocol đã khôi phục, khớp bản chụp (2026-11-30 20:3x). Không còn tiến trình spike.
@@ -54,3 +54,6 @@ Tổng Gemini GĐ0 ≈ 30–55% của một cửa sổ 5 giờ (≈ 5–10% tu�
 - Gemini: 7 lượt bot (lap-trinh ×2, tro-ly, kiem-tra-ma, kiem-tra-claude tính bể khác) ≈ 15% bể 5 giờ, 4% bể tuần (94→90%).
 - Claude qua agy (bể Google "Claude and GPT"): 1 lượt opus-high soát = 51% bể 5 giờ, 38% bể tuần (99→61%).
 - Claude subagent: opus/high 2 lượt S0-B ≈ 700k token; Orchestrator: phần còn lại.
+- 2026-11-30: repo đẩy lên https://github.com/QuanOK/OmniDock (Public, nhánh `main`, LICENSE GPL-3.0). Tác giả commit viết
+  lại sang email cá nhân (người dùng chọn); `user.email` của repo = email cá nhân. Nhánh `bot/lap-trinh`, `bot/win32-engineer`
+  và `backup/pre-rewrite` (chỉ local) còn lịch sử cũ → session mới tạo lại worktree bot từ `main` trước khi giao việc.

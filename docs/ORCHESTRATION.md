@@ -49,7 +49,7 @@ Sau khi sửa team.json: `python D:\Projects\BotWorker\start_team.py init --dept
 - Agent mới trong `.claude/agents/` chỉ nạp khi khởi động phiên. Trong phiên tạo agent: dùng `general-purpose` +
   `model`/`effort` tương ứng, câu đầu prompt bảo đọc `.claude/agents/<tên>.md` và làm đúng vai trò đó.
 - `isolation: "worktree"` bị từ chối trên repo này (so `d:\Projects` với `D:/Projects`, khác hoa/thường ổ đĩa). Thay bằng
-  worktree tự tạo: `git worktree add -b bot/<tên> D:/Projects/OmniDock-wt/<tên> master`, prompt ghi rõ thư mục làm việc.
+  worktree tự tạo: `git worktree add -b bot/<tên> D:/Projects/OmniDock-wt/<tên> main`, prompt ghi rõ thư mục làm việc.
 
 ## Quota khi dùng model Claude qua agy
 2026-11-27, lần đầu chạy `kiem-tra-claude` (claude-opus-5-5-high) qua `giao_viec.py`: dòng đầu ket-qua đọc đúng thời gian,
