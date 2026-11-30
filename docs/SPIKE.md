@@ -70,9 +70,22 @@ Nguồn đầy đủ: `.doi-bot/nghien-cuu/nen-tang.md` (bot nghien-cuu). Ký hi
 - • Đa tài khoản sẵn có: 3 (tối đa 6 với Premium) trong một instance.
 
 ## 4. Go/no-go theo nền tảng (Giai đoạn 0)
-| Nền tảng | Chế độ | 2 TK đồng thời | Gắn/hiển thị | Badge | Gửi file | Gọi | Kết luận |
-|---|---|---|---|---|---|---|---|
-| Zalo | | | | | | | chưa thử |
-| Messenger | | | | | | | chưa thử |
-| Teams | | | | | | | chưa thử |
-| Telegram | | | | | | | chưa thử |
+Nguồn: test tay của người dùng 2026-11-30 (WebSpike udf) + `web-spike.log` đã làm sạch. Giới hạn: Messenger, Teams,
+Telegram, WhatsApp chỉ có 1 TK test → "2 TK đồng thời" kiểm bằng slot 2 mở ra trang đăng nhập trống (cô lập cookie OK),
+2 TK khác nhau chỉ thử thật với Zalo. Native (Zalo PC, Telegram Desktop): chờ test tay phần C.
+
+| Nền tảng | Chế độ | Cô lập | Badge (nguồn) | NOTIFY | Tải file đúng thư mục TK | Gọi/ghi âm | Còn đăng nhập sau mở lại | RAM private/TK | Kết luận |
+|---|---|---|---|---|---|---|---|---|---|
+| Zalo | Web udf | OK (2 TK khác nhau) | favicon `data:` có số; tiêu đề không có số | 0 | OK | chưa thử | OK | 560–900 MB | **GO** (badge qua favicon) |
+| Messenger | Web udf | OK | tiêu đề `(N) Messenger \| Facebook` | 0 | chưa thử | chưa thử | OK | 385–900 MB | **GO** |
+| Teams | Web udf | OK; không dính SSO Windows | tiêu đề `(N) … \| Teams` | 0 | OK | OK (hỏi quyền: host `teams.cloud.microsoft` chưa trong danh sách) | OK | 830–1215 MB | **GO**, thêm `cloud.microsoft` |
+| Telegram | Web K / A udf | OK | tiêu đề `N Telegram` / `N,NNN Telegram` (parser spike chưa đọc), favicon `data:` | 0 | OK | ghi âm OK | OK | 650–920 MB | **GO**, sửa parser |
+| WhatsApp | Web udf | OK | tiêu đề `(N) WhatsApp` | 0 | chưa thử | ghi âm OK | OK | 570–970 MB | **GO** (spike phụ) |
+| Zalo | PC native | smoke: 2 bản song song, dán khớp | chờ | | chờ | chờ | chờ | ~800 MB | chờ test tay |
+| Telegram | Desktop native | smoke: 2 bản song song, -workdir riêng | chờ | | chờ | chờ | chờ | ~310 MB | chờ test tay |
+
+Phát hiện chung (Web):
+- `NotificationReceived` = 0 trên mọi trang thật dù đã cho phép Notifications (selftest với `new Notification` thì đạt).
+  Suy đoán: trang dùng thông báo qua service worker, WebView2 không chuyển qua sự kiện này. → "Có tin mới" phải suy từ badge tăng.
+- RAM chế độ udf: 10 TK ≈ 9,1 GB tổng (WebSpike hiển thị). Cần đo chế độ profile trước khi chốt mặc định.
+- Chưa kiểm: Thức sau Ngủ trên trang thật, chia sẻ màn hình, Bộ nhớ thấp.
